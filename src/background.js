@@ -507,6 +507,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse(result);
         break;
       }
+      case "ebt:rename-tracker": {
+        const name = typeof msg.label === "string" ? msg.label.trim().slice(0, 60) : "";
+        if (!name) { sendResponse({ ok: false, reason: "empty-name" }); break; }
+        const out = await enqueueStoreUpdate(async () => {
+          const trackers = await getStore(TRACKERS_KEY, []);
+          const t = trackers.find((x) => x.id === msg.id);
+          if (!t) return { ok: false, reason: "not-found" };
+          t.label = name;
+          await setStore(TRACKERS_KEY, trackers);
+          return { ok: true };
+        });
+        sendResponse(out);
+        break;
+      }
       case "ebt:set-display": {
         const out = await enqueueStoreUpdate(async () => {
           const trackers = await getStore(TRACKERS_KEY, []);

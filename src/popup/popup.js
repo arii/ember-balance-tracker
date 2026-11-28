@@ -105,7 +105,7 @@ async function render() {
     menu.className = "more";
     const sum = document.createElement("summary");
     sum.textContent = "More";
-    sum.title = "Refresh, re-track or delete";
+    sum.title = "Refresh, re-track, rename or delete";
     const menuItems = document.createElement("span");
     menuItems.className = "more-items";
     const retrainInline = onTab && needsFix;
@@ -141,7 +141,19 @@ async function render() {
       menuItems.append(modeBtn);
       if (view.totalSource !== "page") menuItems.append(totalIn, totalBtn);
     }
-    menuItems.append(delBtn);
+    const nameIn = document.createElement("input");
+    nameIn.type = "text"; nameIn.maxLength = 60; nameIn.className = "total-in";
+    nameIn.placeholder = "New name";
+    nameIn.setAttribute("aria-label", `New name for ${t.label}`);
+    const nameBtn = document.createElement("button");
+    nameBtn.className = "secondary";
+    nameBtn.textContent = "Rename";
+    nameBtn.addEventListener("click", async () => {
+      const res = await chrome.runtime.sendMessage({ type: "ebt:rename-tracker", id: t.id, label: nameIn.value });
+      if (res?.ok) { status(""); return render(); }
+      status("Type a name first.", true);
+    });
+    menuItems.append(nameIn, nameBtn, delBtn);
     menu.append(sum, menuItems);
     const inline = [];
     if (!onTab) inline.push(readBtn);
@@ -214,8 +226,8 @@ $("#train-btn").addEventListener("click", async () => {
   hideUndo();
   const tab = await activeTab();
   if (!tab?.id || !/^https?:/.test(tab.url || "")) return status("Open a regular web page first.", true);
-  // No name typed: use the page title, else the site, so the first try is one click.
-  const label = $("#label").value.trim() || (tab.title || "").trim().slice(0, 60) || new URL(tab.url).hostname;
+  // No name typed: "Balance on <site>", so the first try is one click. Rename is in the row's More menu.
+  const label = $("#label").value.trim() || `Balance on ${new URL(tab.url).hostname}`;
   // Arm and close: the background completes the pick, stores the tracker,
   // and (if enabled) asks Muse Ember for a reusable extraction regex.
   try {
