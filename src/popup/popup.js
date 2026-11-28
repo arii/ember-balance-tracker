@@ -212,10 +212,10 @@ async function readTracker(t) {
 $("#train-details").addEventListener("toggle", () => { trainTouched = true; });
 $("#train-btn").addEventListener("click", async () => {
   hideUndo();
-  const label = $("#label").value.trim();
-  if (!label) return status("Enter a label first.", true);
   const tab = await activeTab();
   if (!tab?.id || !/^https?:/.test(tab.url || "")) return status("Open a regular web page first.", true);
+  // No name typed: use the page title, else the site, so the first try is one click.
+  const label = $("#label").value.trim() || (tab.title || "").trim().slice(0, 60) || new URL(tab.url).hostname;
   // Arm and close: the background completes the pick, stores the tracker,
   // and (if enabled) asks Muse Ember for a reusable extraction regex.
   try {
