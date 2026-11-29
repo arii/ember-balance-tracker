@@ -1,11 +1,16 @@
 :root { color-scheme: light dark; }
 body { font: 14px/1.45 system-ui, sans-serif; margin: 0; width: 320px; color: #111827; background: #ffffff; }
-header { background: #f59e0b; color: #111827; padding: 10px 14px; }
-h1 { font-size: 15px; margin: 0; }
+header { background: #f59e0b; color: #111827; padding: 12px 14px; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+h1 { font-size: 16px; margin: 0; }
 h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; margin: 12px 14px 6px; }
 section { padding: 0 14px; }
 #train { padding-top: 4px; }
 #train-details > summary, .more > summary { cursor: pointer; font-size: 12px; color: #6b7280; }
+#train-details > summary { font-size: 13px; font-weight: 600; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; padding: 6px 10px; list-style: none; }
+#train-details > summary::-webkit-details-marker { display: none; }
+#train-details > summary::before { content: "+  "; }
+#train-details[open] > summary::before { content: "\2212  "; }
+#train-details > input { border: 1px solid #9ca3af; border-radius: 6px; padding: 6px 8px; }
 #train-details[open] > summary { margin-bottom: 8px; }
 #train-details > input, #train-details > button { display: block; width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 .t-actions { align-items: flex-start; }
@@ -66,6 +71,7 @@ footer { padding: 8px 14px 12px; }
   .how-it-works summary { color: #9ca3af; }
   .how-it-works summary:hover { color: #d1d5db; }
   .how-it-works p { color: #9ca3af; }
+  #train-details > summary { color: #fbbf24; }
 }
 .total-in { width: 140px; padding: 4px 6px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; font-size: 12px; }
 #frame-note { margin: 8px 0; }
