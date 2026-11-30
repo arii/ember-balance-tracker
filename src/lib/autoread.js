@@ -87,6 +87,29 @@ export function planRefreshAll(trackers, activeUrl, openTabs, grantedOrigins = [
   });
 }
 
+// Background tick: read only what needs no click and no new grant, i.e. trackers
+// whose already-open https tab sits on an origin the user already allowed.
+// Everything else is left alone (no opening, no switching, no reloading).
+export function planBackgroundRefresh(trackers, openTabs, grantedOrigins = []) {
+  return planRefreshAll(trackers, null, openTabs, grantedOrigins).filter((p) => p.action === "read" && p.tabId !== undefined);
+}
+
+// Add a reading to history. A background reading that repeats the previous
+// background reading's value only moves its "looked at" time forward (and keeps
+// `since`, when that value was first seen), so a 10 minute tick does not push
+// real history out of the 500-entry cap. A changed value, or any non-background
+// reading, is appended as before.
+export function appendReading(history, entry, cap = 500) {
+  const last = history[history.length - 1];
+  if (entry.background && last && last.background && last.value === entry.value && last.unit === entry.unit) {
+    const next = history.slice(0, -1);
+    next.push({ ...last, ...entry, since: last.since ?? last.ts });
+    return next;
+  }
+  const next = [...history, entry];
+  return next.length > cap ? next.slice(-cap) : next;
+}
+
 const REASON_TEXT = {
   "selector-not-found": "number not found, check you are signed in",
   "anchor-mismatch": "page layout changed, use Re-track",
