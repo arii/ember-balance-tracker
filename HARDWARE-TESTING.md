@@ -28,7 +28,7 @@ fallback is OFF by default and needs your API key.
   export can support the hackathon proof-of-usage artifact after real calls
 
 ## Readiness gaps (honest)
-- Regex derivation against the real muse-ember-1.0 passed in live development runs on 2026-11-24 and 2026-11-26 (about half a cent recorded; trace not checked in). Quality across many sites is not measured; the checked-in tests use a mock.
+- Regex derivation against the real muse-ember-1.0 was reported passing in development test reports on 2026-11-24 and 2026-11-26 (trace not checked in, not re-verified). Quality across many sites is not measured; the checked-in tests use a mock.
   First live derive may need prompt tuning.
 - Meta API request/response shape is from public docs, not a live call.
 - The extension pins the model client-side. Its $10 trace summary is informational,
