@@ -4,7 +4,7 @@ import { parseBalance } from "./lib/parse.js";
 import { validateDisplay } from "./lib/display.js";
 import { BUILD_ID } from "./lib/build.js";
 import { restoreTracker } from "./lib/restore.js";
-import { localOnlySettings, badgeFor, planBackgroundRefresh, originPattern } from "./lib/autoread.js";
+import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, originPattern } from "./lib/autoread.js";
 import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { budgetAllows, worstCaseCost, TRACE_MODEL, MAX_TIER_BODY_BYTES } from "./lib/trace.js";
 
@@ -156,8 +156,7 @@ async function recordReading(trackerId, reading) {
   return updateTrackers((trackers) => {
     const t = trackers.find((x) => x.id === trackerId);
     if (!t) return null;
-    t.history.push({ ts: new Date().toISOString(), verified: false, healed: false, ...reading });
-    if (t.history.length > 500) t.history = t.history.slice(-500);
+    t.history = appendReading(t.history, { ts: new Date().toISOString(), verified: false, healed: false, ...reading });
     delete t.lastFailure;
     return t;
   }).then(async (r) => { await refreshBadges(); return r; });
@@ -409,7 +408,9 @@ export async function backgroundRefresh() {
   }
   return results;
 }
-chrome.alarms?.create?.(REFRESH_ALARM, { periodInMinutes: 10 });
+// Create only if missing: creating an alarm with an existing name restarts its
+// period, and a service worker that wakes more often than that would never tick.
+chrome.alarms?.get?.(REFRESH_ALARM).then((a) => { if (!a) chrome.alarms.create(REFRESH_ALARM, { periodInMinutes: 10 }); });
 chrome.alarms?.onAlarm?.addListener((a) => { if (a.name === REFRESH_ALARM) backgroundRefresh(); });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
