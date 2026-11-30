@@ -30,18 +30,20 @@ export function validateMeta({ capabilities, expires }) {
 }
 
 /**
- * @returns {{groups: {unit: string, items: object[]}[], skipped: {label: string, why: string}[]}}
- * Within one unit: soonest known expiry first (use it before it lapses), then most left;
- * no expiry set sorts after any dated one. Different units stay in separate groups.
+ * @returns {{items: object[], skipped: {label: string, why: string}[]}}
+ * Order uses only task fit and expiry: soonest known expiry first, no expiry last,
+ * ties by name. The amount is shown as the page states it and is NEVER used to
+ * rank: credits or tokens from different providers or models are not worth the
+ * same, and no common valuation is known here.
  */
 export function toolsForTask(trackers, task, now = Date.now()) {
   const want = parseTags(task)[0];
-  const byUnit = new Map();
+  const items = [];
   const skipped = [];
-  if (!want) return { groups: [], skipped };
+  if (!want) return { items, skipped };
   for (const t of trackers || []) {
     const tags = Array.isArray(t.capabilities) ? t.capabilities : [];
-    if (!tags.length) { skipped.push({ label: t.label, why: "no capability set, fit unknown" }); continue; }
+    if (!tags.length) { skipped.push({ label: t.label, why: "no tags set, fit unknown" }); continue; }
     if (!tags.includes(want)) continue;
     const last = t.history?.[t.history.length - 1];
     const v = readingView(t);
@@ -51,26 +53,22 @@ export function toolsForTask(trackers, task, now = Date.now()) {
       daysLeft = Math.ceil((Date.parse(`${t.expires}T23:59:59Z`) - now) / DAY);
       if (daysLeft < 0) { skipped.push({ label: t.label, why: `expired ${t.expires}` }); continue; }
     }
-    const unit = v.unit || "units";
-    if (!byUnit.has(unit)) byUnit.set(unit, []);
-    byUnit.get(unit).push({ label: t.label, remaining: v.remaining, unit, expires: t.expires || null, daysLeft, readAt: last.ts, readFailedSince: isStale(t), background: Boolean(last.background) });
+    items.push({ label: t.label, remaining: v.remaining, unit: v.unit || "units", expires: t.expires || null, daysLeft, readFailedSince: isStale(t) });
   }
-  const groups = [...byUnit].map(([unit, items]) => {
-    items.sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity) || b.remaining - a.remaining);
-    return { unit, items };
-  });
-  return { groups, skipped };
+  items.sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity) || a.label.localeCompare(b.label));
+  return { items, skipped };
 }
 
-export function toolsForTaskText(r, task) {
-  const parts = [];
-  const multi = r.groups.length > 1;
-  for (const g of r.groups) {
-    const rows = g.items.map((i) => `${i.label}: ${i.remaining} ${i.unit}, ${i.expires ? `expires ${i.expires}` : "no expiry set"}${i.readFailedSince ? ", last read failed" : ""}`);
-    parts.push(`${multi ? `In ${g.unit} (not comparable with the others): ` : ""}${rows.join("; ")}.`);
-  }
-  if (!r.groups.length) parts.push(`No tracker is tagged "${String(task).trim().toLowerCase()}".`);
-  else parts.push("Listed by soonest expiry, then most left, within one unit only. Tags and dates are yours; Ember does not know what each tool can actually do.");
-  if (r.skipped.length) parts.push(`Not considered: ${r.skipped.map((s) => `${s.label} (${s.why})`).join(", ")}.`);
-  return parts.join(" ");
+/** Compact rows for display: [{ title, detail }]. detail lists only what is known or unknown. */
+export function fitRows(r, task) {
+  const rows = r.items.map((i) => {
+    const bits = [i.expires ? `expires ${i.expires} (${i.daysLeft} day${i.daysLeft === 1 ? "" : "s"})` : "no expiry set"];
+    if (i.readFailedSince) bits.push("last read failed");
+    return { title: `${i.label}: ${i.remaining} ${i.unit}`, detail: bits.join(" · ") };
+  });
+  if (!r.items.length) rows.push({ title: `No tracker is tagged "${String(task).trim().toLowerCase()}"`, detail: "" });
+  for (const s of r.skipped) rows.push({ title: `${s.label}: not considered`, detail: s.why });
+  return rows;
 }
+
+export const FIT_NOTE = "Ordered by expiry only. Amounts are as each page states them and are not comparable across tools.";
