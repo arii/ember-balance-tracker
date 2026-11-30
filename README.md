@@ -48,11 +48,17 @@ API key. Every call is recorded with token usage and estimated cost in a local
 
 ## What is verified and what is not
 
-495 unit tests pass (npm test, build 2026-11-28-c). Real-Chrome e2e with the real toolbar passes on a replica of a billing page (swapped tiles heal, an inserted second Balance card is refused as stale). NOT verified: live provider sites (the cloud browser cannot load the extension), so a real Chrome session is the live check; two numbers with the same label cause a refusal by design.
+500 unit tests pass (npm test, build 2026-11-28-p, checked on main 5c98200). Real-Chrome e2e with the real toolbar passes on a replica of a billing page (swapped tiles heal, an inserted second Balance card is refused as stale). NOT verified: live Muse Ember calls from this repo's checked-in tests (they run against a local mock, demo/mock-meta.mjs; live calls were reported in development test reports on 2026-11-24 and 2026-11-26, but their exported usage trace is not checked in and has not been re-verified, so they are not reproducible from this repo); live provider sites (the cloud browser cannot load the extension), so a real Chrome session is the live check; two numbers with the same label cause a refusal by design.
 
 ## Muse and other cross-origin frames
 
 Muse shows its credits inside an embedded billing frame on another origin, which the extension cannot read from the parent page without host access. The popup detects this and offers to open the frame's address as its own tab, where you track the balance as usual. The page shows a "Free credits in use" amount, not a total, so **% left** needs you to enter the starting amount (**Set total**); the extension never derives a total from the displayed balance. **Show amount** switches back to the raw value. Verified in real Chrome on a replica built from the captured page; the final click on the live signed-in site is a manual check (see HARDWARE-TESTING.md).
+
+## For reviewers and judges
+
+- No key is bundled, and nothing needs one to try the core flow. Load the unpacked folder, run `npm run demo`, and train on the mock billing page: the learned read is local and makes no model call.
+- The Ember fallback is off by default and needs your own Meta Model API key in Options. Without a key you can read the code and the mock-API tests but cannot reproduce a live Ember call from this repo.
+- The checked-in tests use a mock, not live Ember. Live calls were reported in development test reports (see above); no exported usage trace or Meta usage screenshot is included in this repo.
 
 ## Privacy
 

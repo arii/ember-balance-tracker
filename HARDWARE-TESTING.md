@@ -8,7 +8,7 @@ fallback is OFF by default and needs your API key.
 ## Set up (5 min)
 1. git clone https://github.com/arii/ember-balance-tracker && cd ember-balance-tracker
 2. npm install
-3. npm test        # unit: expect 376 passed / 0 failed (as of main 4148c09)
+3. npm test        # unit: expect 500 passed / 0 failed (as of main 5c98200)
 4. npm run e2e     # real Chrome via puppeteer: expect 9 passed, screenshots in test/artifacts/
    # If puppeteer's bundled Chrome isn't downloaded, point at system Chrome:
    # PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome npm run e2e
@@ -28,7 +28,7 @@ fallback is OFF by default and needs your API key.
   export can support the hackathon proof-of-usage artifact after real calls
 
 ## Readiness gaps (honest)
-- Regex derivation quality against the REAL muse-ember-1.0 is unverified - only mocked.
+- Regex derivation against the real muse-ember-1.0 was reported passing in development test reports on 2026-11-24 and 2026-11-26 (trace not checked in, not re-verified). Quality across many sites is not measured; the checked-in tests use a mock.
   First live derive may need prompt tuning.
 - Meta API request/response shape is from public docs, not a live call.
 - The extension pins the model client-side. Its $10 trace summary is informational,
