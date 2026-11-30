@@ -76,3 +76,21 @@ test("a background reading says the page may show older data; a normal one does 
   assert.match(formatMeta(mk({ background: true }), now), /background read of an open tab; the page itself may show older data/);
   assert.doesNotMatch(formatMeta(mk({}), now), /background/);
 });
+
+import { appendReading } from "../src/lib/autoread.js";
+
+test("repeated background readings move the time, not the history; changes and normal reads append", () => {
+  const h0 = [{ value: 5, unit: "$", ts: "t0" }];
+  const h1 = appendReading(h0, { value: 5, unit: "$", ts: "t1", background: true });
+  assert.equal(h1.length, 2); // first background reading appends (previous was not background)
+  const h2 = appendReading(h1, { value: 5, unit: "$", ts: "t2", background: true });
+  assert.equal(h2.length, 2);
+  assert.equal(h2[1].ts, "t2");
+  assert.equal(h2[1].since, "t1");
+  const h3 = appendReading(h2, { value: 4, unit: "$", ts: "t3", background: true });
+  assert.equal(h3.length, 3);
+  const h4 = appendReading(h3, { value: 4, unit: "$", ts: "t4" }); // user read always appends
+  assert.equal(h4.length, 4);
+  const cap = appendReading(Array.from({ length: 500 }, (_, i) => ({ value: i, ts: String(i) })), { value: -1, ts: "x" });
+  assert.equal(cap.length, 500);
+});
