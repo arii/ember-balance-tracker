@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseTags, validateMeta, toolsForTask, fitRows } from "../src/lib/task-fit.js";
+import { parseTags, tagProblem, validateMeta, toolsForTask, fitRows } from "../src/lib/task-fit.js";
 
 const NOW = Date.parse("2026-01-10T12:00:00Z");
 const mk = (label, value, unit, caps, expires, extra = {}) => ({ label, ...(caps ? { capabilities: caps } : {}), ...(expires ? { expires } : {}), history: [{ value, unit, kind: "credits", ts: new Date(NOW).toISOString() }], ...extra });
@@ -45,4 +45,11 @@ test("tag and expiry validation", () => {
   assert.equal(validateMeta({ expires: "2026-02-30" }).ok, false);
   assert.equal(validateMeta({ expires: "2026-02-28" }).ok, true);
   assert.equal(validateMeta({ capabilities: [""] }).ok, false);
+});
+
+test("tags that would be silently dropped are reported", () => {
+  assert.equal(tagProblem("images, chat"), null);
+  assert.match(tagProblem("x".repeat(31)), /30 characters/);
+  assert.match(tagProblem("a,b,c,d,e,f,g,h,i"), /up to 8/);
+  assert.equal(tagProblem("Images, images"), null); // a duplicate is not a loss
 });
