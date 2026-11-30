@@ -4,7 +4,7 @@ import { parseBalance } from "./lib/parse.js";
 import { validateDisplay } from "./lib/display.js";
 import { BUILD_ID } from "./lib/build.js";
 import { restoreTracker } from "./lib/restore.js";
-import { localOnlySettings, badgeFor } from "./lib/autoread.js";
+import { localOnlySettings, badgeFor, planBackgroundRefresh, originPattern } from "./lib/autoread.js";
 import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { budgetAllows, worstCaseCost, TRACE_MODEL, MAX_TIER_BODY_BYTES } from "./lib/trace.js";
 
@@ -317,7 +317,7 @@ export function joinFrameTexts(results, maxChars = 4000) {
   return out.slice(0, maxChars);
 }
 
-async function readTracker(trackerId, tabId, auto = false) {
+async function readTracker(trackerId, tabId, auto = false, background = false) {
   const trackers = await getStore(TRACKERS_KEY, []);
   const t = trackers.find((x) => x.id === trackerId);
   if (!t) return { ok: false, reason: "unknown-tracker" };
@@ -363,7 +363,7 @@ async function readTracker(trackerId, tabId, auto = false) {
       await recordFailure(trackerId, result.reason || "read-failed");
       return result;
     }
-    await recordReading(trackerId, { value: result.parsed.value, unit: result.parsed.unit, raw: result.parsed.raw, source: result.source, verified: res.verified, healed: res.healed, ...(result.parsed.kind ? { kind: result.parsed.kind } : {}), ...(typeof result.parsed.total === "number" ? { total: result.parsed.total } : {}) });
+    await recordReading(trackerId, { value: result.parsed.value, unit: result.parsed.unit, raw: result.parsed.raw, source: result.source, verified: res.verified, healed: res.healed, ...(result.parsed.kind ? { kind: result.parsed.kind } : {}), ...(typeof result.parsed.total === "number" ? { total: result.parsed.total } : {}), ...(background ? { background: true } : {}) });
     return { ok: true, source: result.source, parsed: result.parsed, verified: res.verified, healed: res.healed };
   }
 
@@ -374,7 +374,7 @@ async function readTracker(trackerId, tabId, auto = false) {
 
 
 // Label the toolbar icon when the tab's tracked balances are due. Label only: no read
-// happens without a click, and there is no timer.
+// happens without a click.
 export async function updateBadge(tabId, url) {
   if (!chrome.action?.setBadgeText || typeof url !== "string") return;
   const { text, title } = badgeFor(await getStore(TRACKERS_KEY, []), url);
@@ -389,6 +389,28 @@ chrome.tabs?.onActivated?.addListener(async ({ tabId }) => {
 chrome.tabs?.onUpdated?.addListener((tabId, info, tab) => {
   if (info.status === "complete") updateBadge(tabId, tab.url);
 });
+
+// Keep readings fresh without a click: every few minutes read trackers whose tab is
+// already open on an origin the user already allowed. Local only, never the paid
+// fallback. It never opens, switches to or reloads a tab, so a page that does not
+// update its own number is read as it is; the reading's time is when we looked,
+// not proof that the page's data is current (see formatMeta).
+export const REFRESH_ALARM = "ebt-background-refresh";
+export async function backgroundRefresh() {
+  const trackers = await getStore(TRACKERS_KEY, []);
+  if (!trackers.length) return [];
+  const openTabs = (await chrome.tabs.query({})).filter((x) => x.url && x.id !== undefined).map((x) => ({ id: x.id, url: x.url }));
+  const origins = [...new Set(openTabs.map((x) => originPattern(x.url)).filter(Boolean))];
+  const granted = [];
+  for (const o of origins) if (await chrome.permissions.contains({ origins: [o] })) granted.push(o);
+  const results = [];
+  for (const p of planBackgroundRefresh(trackers, openTabs, granted)) {
+    results.push({ id: p.id, res: await readTracker(p.id, p.tabId, true, true) });
+  }
+  return results;
+}
+chrome.alarms?.create?.(REFRESH_ALARM, { periodInMinutes: 10 });
+chrome.alarms?.onAlarm?.addListener((a) => { if (a.name === REFRESH_ALARM) backgroundRefresh(); });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
