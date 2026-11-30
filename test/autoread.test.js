@@ -55,3 +55,24 @@ test("background wires auto reads to local-only settings and the popup sends aut
   assert.ok(popup.includes("ebt:read-tracker\", id: t.id, tabId: tab.id, auto: true"));
   assert.ok(!popup.includes("ebt:read-tracker\", id: t.id, tabId: tab.id })") || popup.includes("async function readTracker"), "manual path keeps its own call");
 });
+
+import { planBackgroundRefresh } from "../src/lib/autoread.js";
+import { formatMeta } from "../src/lib/format.js";
+
+test("background refresh reads only open, already-allowed tabs; never opens or asks", () => {
+  const trackers = [
+    { id: "a", label: "A", urlPattern: "https://a.example/" },
+    { id: "b", label: "B", urlPattern: "https://b.example/" },
+    { id: "c", label: "C", urlPattern: "https://c.example/" },
+  ];
+  const tabs = [{ id: 7, url: "https://a.example/billing" }, { id: 8, url: "https://b.example/billing" }];
+  const plan = planBackgroundRefresh(trackers, tabs, ["https://a.example/*"]);
+  assert.deepEqual(plan.map((p) => [p.id, p.tabId]), [["a", 7]]);
+});
+
+test("a background reading says the page may show older data; a normal one does not", () => {
+  const now = Date.now();
+  const mk = (extra) => ({ anchor: "x", history: [{ value: 1, unit: "$", ts: new Date(now).toISOString(), ...extra }] });
+  assert.match(formatMeta(mk({ background: true }), now), /background read of an open tab; the page itself may show older data/);
+  assert.doesNotMatch(formatMeta(mk({}), now), /background/);
+});
