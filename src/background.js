@@ -2,6 +2,7 @@
 
 import { parseBalance } from "./lib/parse.js";
 import { validateDisplay } from "./lib/display.js";
+import { validateMeta } from "./lib/task-fit.js";
 import { BUILD_ID } from "./lib/build.js";
 import { restoreTracker } from "./lib/restore.js";
 import { localOnlySettings, badgeFor } from "./lib/autoread.js";
@@ -515,6 +516,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const t = trackers.find((x) => x.id === msg.id);
           if (!t) return { ok: false, reason: "not-found" };
           t.label = name;
+          await setStore(TRACKERS_KEY, trackers);
+          return { ok: true };
+        });
+        sendResponse(out);
+        break;
+      }
+      case "ebt:set-meta": {
+        const out = await enqueueStoreUpdate(async () => {
+          const trackers = await getStore(TRACKERS_KEY, []);
+          const t = trackers.find((x) => x.id === msg.id);
+          if (!t) return { ok: false, reason: "not-found" };
+          const change = {};
+          if (msg.capabilities !== undefined) change.capabilities = msg.capabilities;
+          if (msg.expires !== undefined) change.expires = msg.expires;
+          const v = validateMeta(change);
+          if (!v.ok) return v;
+          Object.assign(t, change);
+          if (!t.capabilities?.length) delete t.capabilities;
+          if (!t.expires) delete t.expires;
           await setStore(TRACKERS_KEY, trackers);
           return { ok: true };
         });
