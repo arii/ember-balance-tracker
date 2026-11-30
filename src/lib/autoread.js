@@ -87,6 +87,13 @@ export function planRefreshAll(trackers, activeUrl, openTabs, grantedOrigins = [
   });
 }
 
+// Background tick: read only what needs no click and no new grant, i.e. trackers
+// whose already-open https tab sits on an origin the user already allowed.
+// Everything else is left alone (no opening, no switching, no reloading).
+export function planBackgroundRefresh(trackers, openTabs, grantedOrigins = []) {
+  return planRefreshAll(trackers, null, openTabs, grantedOrigins).filter((p) => p.action === "read" && p.tabId !== undefined);
+}
+
 const REASON_TEXT = {
   "selector-not-found": "number not found, check you are signed in",
   "anchor-mismatch": "page layout changed, use Re-track",
