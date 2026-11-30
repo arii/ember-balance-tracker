@@ -3,6 +3,7 @@ import { summarizeTrace } from "../lib/trace.js";
 import { BUILD_ID } from "../lib/build.js";
 import { formatValue, formatMeta, titleFor, isStale, isUnverified, rowState } from "../lib/format.js";
 import { displayValue, readingView, foreignSameSiteFrames } from "../lib/display.js";
+import { parseTags, toolsForTask, toolsForTaskText } from "../lib/task-fit.js";
 import { describeReadFailure } from "../lib/messages.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, originPattern } from "../lib/autoread.js";
 
@@ -29,6 +30,7 @@ async function render() {
   $("#empty").style.display = trackers.length ? "none" : "block";
   $("#refresh-all").hidden = trackers.length === 0;
   if (!trainTouched) $("#train-details").open = trackers.length === 0;
+  $("#fit").hidden = trackers.length === 0;
   for (const t of trackers) {
     const li = document.createElement("li");
     li.title = titleFor(t);
@@ -153,7 +155,25 @@ async function render() {
       if (res?.ok) { status(""); return render(); }
       status("Type a name first.", true);
     });
-    menuItems.append(nameIn, nameBtn, delBtn);
+    const tagsIn = document.createElement("input");
+    tagsIn.type = "text"; tagsIn.className = "total-in"; tagsIn.maxLength = 120;
+    tagsIn.value = (t.capabilities || []).join(", ");
+    tagsIn.placeholder = "Good for (tags)";
+    tagsIn.title = "What you use this tool for, comma separated. Your words; Ember does not know what a tool can do.";
+    tagsIn.setAttribute("aria-label", `Tags for ${t.label}`);
+    const expIn = document.createElement("input");
+    expIn.type = "date"; expIn.className = "total-in"; expIn.value = t.expires || "";
+    expIn.title = "Optional: the day this balance expires";
+    expIn.setAttribute("aria-label", `Expiry date for ${t.label}`);
+    const metaBtn = document.createElement("button");
+    metaBtn.className = "secondary";
+    metaBtn.textContent = "Save tags";
+    metaBtn.addEventListener("click", async () => {
+      const res = await chrome.runtime.sendMessage({ type: "ebt:set-meta", id: t.id, capabilities: parseTags(tagsIn.value), expires: expIn.value || null });
+      if (res?.ok) { status(""); return render(); }
+      status(res?.reason === "bad-expiry" ? "Enter the expiry as a real date." : "Use up to 8 short tags.", true);
+    });
+    menuItems.append(tagsIn, expIn, metaBtn, nameIn, nameBtn, delBtn);
     menu.append(sum, menuItems);
     const inline = [];
     if (!onTab) inline.push(readBtn);
@@ -313,6 +333,12 @@ async function autoRead() {
   }
   else status(""); // success is visible in the rows
 }
+
+$("#fit-btn").addEventListener("click", async () => {
+  const { trackers } = await chrome.runtime.sendMessage({ type: "ebt:list" });
+  const task = $("#fit-task").value;
+  $("#fit-out").textContent = parseTags(task).length ? toolsForTaskText(toolsForTask(trackers, task), task) : "Type the tag of the task first.";
+});
 
 render();
 renderEmberLine();
