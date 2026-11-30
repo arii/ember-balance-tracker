@@ -3,7 +3,7 @@ import { summarizeTrace } from "../lib/trace.js";
 import { BUILD_ID } from "../lib/build.js";
 import { formatValue, formatMeta, titleFor, isStale, isUnverified, rowState } from "../lib/format.js";
 import { displayValue, readingView, foreignSameSiteFrames } from "../lib/display.js";
-import { parseTags, toolsForTask, fitRows, FIT_NOTE } from "../lib/task-fit.js";
+import { parseTags, tagProblem, toolsForTask, fitRows, FIT_NOTE } from "../lib/task-fit.js";
 import { describeReadFailure } from "../lib/messages.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, originPattern } from "../lib/autoread.js";
 
@@ -169,6 +169,8 @@ async function render() {
     metaBtn.className = "secondary";
     metaBtn.textContent = "Save tags";
     metaBtn.addEventListener("click", async () => {
+      const problem = tagProblem(tagsIn.value);
+      if (problem) { status(problem, true); return; }
       const res = await chrome.runtime.sendMessage({ type: "ebt:set-meta", id: t.id, capabilities: parseTags(tagsIn.value), expires: expIn.value || null });
       if (res?.ok) { status(""); return render(); }
       status(res?.reason === "bad-expiry" ? "Enter the expiry as a real date." : "Use up to 8 short tags.", true);
@@ -341,6 +343,7 @@ $("#fit-btn").addEventListener("click", async () => {
   out.innerHTML = "";
   const note = $("#fit-note");
   if (!parseTags(task).length) { note.textContent = "Type the tag of the task first."; note.hidden = false; return; }
+  if (parseTags(task).length > 1) { note.textContent = "One task tag at a time."; note.hidden = false; return; }
   const r = toolsForTask(trackers, task);
   for (const row of fitRows(r, task)) {
     const li = document.createElement("li");
