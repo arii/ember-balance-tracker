@@ -3,7 +3,7 @@
   "name": "Ember Balance Tracker",
   "version": "0.1.0",
   "description": "Track credit and balance amounts on the pages you already use. Click to teach, read on demand. Optional Muse Ember AI fallback.",
-  "permissions": ["activeTab", "storage", "scripting", "tabs"],
+  "permissions": ["activeTab", "storage", "scripting", "tabs", "alarms"],
   "host_permissions": [],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "src/background.js", "type": "module" },
