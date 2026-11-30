@@ -3,6 +3,7 @@ import { summarizeTrace } from "../lib/trace.js";
 import { BUILD_ID } from "../lib/build.js";
 import { formatValue, formatMeta, titleFor, isStale, isUnverified, rowState } from "../lib/format.js";
 import { displayValue, readingView, foreignSameSiteFrames } from "../lib/display.js";
+import { percentLeftSummary, percentLeftText } from "../lib/percent-left.js";
 import { describeReadFailure } from "../lib/messages.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, originPattern } from "../lib/autoread.js";
 
@@ -29,6 +30,10 @@ async function render() {
   $("#empty").style.display = trackers.length ? "none" : "block";
   $("#refresh-all").hidden = trackers.length === 0;
   if (!trainTouched) $("#train-details").open = trackers.length === 0;
+  const routeEl = $("#route");
+  const routeMsg = percentLeftText(percentLeftSummary(trackers));
+  routeEl.textContent = routeMsg;
+  routeEl.hidden = !routeMsg;
   for (const t of trackers) {
     const li = document.createElement("li");
     li.title = titleFor(t);
