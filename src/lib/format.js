@@ -103,6 +103,7 @@ export function formatMeta(t, now = Date.now()) {
   if (isStale(t)) return `Out of date: last good read ${relativeTime(last.ts, now)}.`;
   let result = relativeTime(last.ts, now);
   if (now - new Date(last.ts).getTime() > 5 * 60_000) result += ' - may be out of date';
+  if (last.background) result += ' - background read of an open tab; the page itself may show older data';
   if (isUnverified(t)) result += ' - unverified';
   return result;
 }
