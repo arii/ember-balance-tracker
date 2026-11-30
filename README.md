@@ -48,7 +48,7 @@ API key. Every call is recorded with token usage and estimated cost in a local
 
 ## What is verified and what is not
 
-500 unit tests pass (npm test, build 2026-11-28-p, checked on main 5c98200). Real-Chrome e2e with the real toolbar passes on a replica of a billing page (swapped tiles heal, an inserted second Balance card is refused as stale). NOT verified: live Muse Ember calls from this repo's checked-in tests (they run against a local mock, demo/mock-meta.mjs; the live calls made during development, on 2026-11-24 and 2026-11-26 with about half a cent recorded in the extension's own usage trace, are not reproducible from this repo and their exported trace is not checked in); live provider sites (the cloud browser cannot load the extension), so a real Chrome session is the live check; two numbers with the same label cause a refusal by design.
+500 unit tests pass (npm test, build 2026-11-28-p, checked on main 5c98200). Real-Chrome e2e with the real toolbar passes on a replica of a billing page (swapped tiles heal, an inserted second Balance card is refused as stale). NOT verified: live Muse Ember calls from this repo's checked-in tests (they run against a local mock, demo/mock-meta.mjs; live calls were reported in development test reports on 2026-11-24 and 2026-11-26, but their exported usage trace is not checked in and has not been re-verified, so they are not reproducible from this repo); live provider sites (the cloud browser cannot load the extension), so a real Chrome session is the live check; two numbers with the same label cause a refusal by design.
 
 ## Muse and other cross-origin frames
 
@@ -58,7 +58,7 @@ Muse shows its credits inside an embedded billing frame on another origin, which
 
 - No key is bundled, and nothing needs one to try the core flow. Load the unpacked folder, run `npm run demo`, and train on the mock billing page: the learned read is local and makes no model call.
 - The Ember fallback is off by default and needs your own Meta Model API key in Options. Without a key you can read the code and the mock-API tests but cannot reproduce a live Ember call from this repo.
-- The checked-in tests use a mock, not live Ember. Live calls were made during development (see above), but their exported usage trace and a Meta usage screenshot are not included in this repo.
+- The checked-in tests use a mock, not live Ember. Live calls were reported in development test reports (see above); no exported usage trace or Meta usage screenshot is included in this repo.
 
 ## Privacy
 
