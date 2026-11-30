@@ -19,6 +19,15 @@ export function parseTags(text) {
   return out.slice(0, MAX_TAGS);
 }
 
+/** Loud check for what parseTags would silently drop. Returns a message or null. */
+export function tagProblem(text) {
+  const raw = String(text ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (raw.some((x) => x.length > MAX_TAG_LEN)) return `Each tag must be ${MAX_TAG_LEN} characters or fewer.`;
+  const kept = parseTags(text).length;
+  if (kept < new Set(raw.map((x) => x.toLowerCase().replace(/\s+/g, " "))).size) return `Use up to ${MAX_TAGS} tags.`;
+  return null;
+}
+
 /** Validate a metadata change before it is stored. expires: "YYYY-MM-DD" or null. */
 export function validateMeta({ capabilities, expires }) {
   if (capabilities !== undefined && !(Array.isArray(capabilities) && capabilities.length <= MAX_TAGS && capabilities.every((c) => typeof c === "string" && c.trim() && c.length <= MAX_TAG_LEN))) return { ok: false, reason: "bad-capabilities" };
