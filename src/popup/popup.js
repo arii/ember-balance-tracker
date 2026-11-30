@@ -3,7 +3,7 @@ import { summarizeTrace } from "../lib/trace.js";
 import { BUILD_ID } from "../lib/build.js";
 import { formatValue, formatMeta, titleFor, isStale, isUnverified, rowState } from "../lib/format.js";
 import { displayValue, readingView, foreignSameSiteFrames } from "../lib/display.js";
-import { parseTags, toolsForTask, toolsForTaskText } from "../lib/task-fit.js";
+import { parseTags, toolsForTask, fitRows, FIT_NOTE } from "../lib/task-fit.js";
 import { describeReadFailure } from "../lib/messages.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, originPattern } from "../lib/autoread.js";
 
@@ -337,7 +337,21 @@ async function autoRead() {
 $("#fit-btn").addEventListener("click", async () => {
   const { trackers } = await chrome.runtime.sendMessage({ type: "ebt:list" });
   const task = $("#fit-task").value;
-  $("#fit-out").textContent = parseTags(task).length ? toolsForTaskText(toolsForTask(trackers, task), task) : "Type the tag of the task first.";
+  const out = $("#fit-out");
+  out.innerHTML = "";
+  const note = $("#fit-note");
+  if (!parseTags(task).length) { note.textContent = "Type the tag of the task first."; note.hidden = false; return; }
+  const r = toolsForTask(trackers, task);
+  for (const row of fitRows(r, task)) {
+    const li = document.createElement("li");
+    const strong = document.createElement("strong");
+    strong.textContent = row.title;
+    li.append(strong);
+    if (row.detail) { li.append(document.createElement("br"), row.detail); }
+    out.append(li);
+  }
+  note.textContent = r.items.length ? FIT_NOTE : "";
+  note.hidden = !r.items.length;
 });
 
 render();
