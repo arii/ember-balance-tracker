@@ -5,7 +5,7 @@ import { validateDisplay } from "./lib/display.js";
 import { validateMeta } from "./lib/task-fit.js";
 import { BUILD_ID } from "./lib/build.js";
 import { restoreTracker } from "./lib/restore.js";
-import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, originPattern } from "./lib/autoread.js";
+import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, originPattern, matchesTab } from "./lib/autoread.js";
 import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { budgetAllows, worstCaseCost, TRACE_MODEL, MAX_TIER_BODY_BYTES } from "./lib/trace.js";
 
@@ -317,10 +317,23 @@ export function joinFrameTexts(results, maxChars = 4000) {
   return out.slice(0, maxChars);
 }
 
+// Checked immediately before each scripted read: the tab may have navigated to
+// another site since the balance was trained, and that page must not be read.
+async function tabStillOnTrainedOrigin(t, tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return matchesTab(t, tab?.url);
+}
+
 async function readTracker(trackerId, tabId, auto = false, background = false) {
   const trackers = await getStore(TRACKERS_KEY, []);
   const t = trackers.find((x) => x.id === trackerId);
   if (!t) return { ok: false, reason: "unknown-tracker" };
+
+  // A changed origin is a failed read, so the balance shows as stale, never fresh.
+  if (!(await tabStillOnTrainedOrigin(t, tabId))) {
+    await recordFailure(trackerId, "origin-changed");
+    return { ok: false, reason: "origin-changed" };
+  }
 
   // Read every frame: a only-first-response tabs.sendMessage broadcast could
   // return another frame's miss, but executeScript reports all frames.
@@ -350,9 +363,10 @@ async function readTracker(trackerId, tabId, auto = false, background = false) {
       lastUnit: [...(t.history || [])].reverse().find((h) => h && h.unit)?.unit ?? null,
       getPageText: async () => {
         if (pageText === undefined) {
-          const samples = await chrome.scripting.executeScript({
-            target: { tabId, allFrames: true }, func: pageTextFunc, args: [4000],
-          }).catch(() => []);
+          // Page text goes to the paid fallback, so it is read only from the trained site.
+          const samples = (await tabStillOnTrainedOrigin(t, tabId))
+            ? await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: pageTextFunc, args: [4000] }).catch(() => [])
+            : [];
           pageText = joinFrameTexts(samples, 4000);
         }
         return pageText;
