@@ -2,8 +2,15 @@
 // toolbar icon, which grants activeTab for that one tab, so every tracker whose
 // page is the active tab can be read with no further click. No new permissions.
 
+// Exact origin equality only: a lookalike (https://ex.co.attacker.test) or a subdomain
+// is a different origin, so it is never the trained site. "null" (opaque origins such
+// as about: or file:) never matches.
 export function matchesTab(tracker, tabUrl) {
-  return typeof tabUrl === "string" && typeof tracker?.urlPattern === "string" && tabUrl.startsWith(tracker.urlPattern);
+  if (typeof tabUrl !== "string" || typeof tracker?.urlPattern !== "string") return false;
+  try {
+    const origin = new URL(tabUrl).origin;
+    return origin !== "null" && origin === new URL(tracker.urlPattern).origin;
+  } catch { return false; }
 }
 
 export function trackersForTab(trackers, tabUrl) {
