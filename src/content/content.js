@@ -81,8 +81,15 @@ async function onPick(e) {
   e.stopPropagation();
   const el = e.target;
   stopTraining();
-  const getSelector = await loadSelectorLib();
-  const selector = getSelector(el);
+  let selector;
+  try {
+    const getSelector = await loadSelectorLib();
+    selector = getSelector(el);
+  } catch {
+    cancelTraining();
+    toast("Can't track that element. Start training again and choose a different element.");
+    return;
+  }
   const text = (el.innerText || el.textContent || "").trim();
   const anchor = ebtAnchor(el);
   const done = training; training = null;

@@ -69,6 +69,20 @@ try {
   await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
   await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
 
+  await page.evaluate(() => {
+    const unsupported = document.createElement("fixture:balance");
+    unsupported.textContent = "$90.12";
+    document.body.prepend(unsupported);
+    window.failedPick = window.__ebt.startTraining();
+  });
+  await page.click("fixture\\:balance");
+  await page.waitForFunction(
+    () => document.querySelector("#ebt-toast")?.textContent === "Can't track that element. Start training again and choose a different element.",
+    { timeout: 5000 },
+  );
+  check("an unselectable balance reports an error and cancels the pick",
+    (await page.evaluate(() => window.failedPick)) === null);
+
   const picking = page.evaluate(() => window.__ebt.startTraining());
   await page.waitForSelector(".ebt-picker-highlight", { visible: true }).catch(() => {});
   await page.hover("#balance");
