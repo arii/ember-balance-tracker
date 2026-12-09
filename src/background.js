@@ -5,7 +5,7 @@ import { validateDisplay } from "./lib/display.js";
 import { validateMeta } from "./lib/task-fit.js";
 import { BUILD_ID } from "./lib/build.js";
 import { restoreTracker } from "./lib/restore.js";
-import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, originPattern, matchesTab } from "./lib/autoread.js";
+import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, matchesTab, trackedPage, refreshPage } from "./lib/autoread.js";
 import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { budgetAllows, worstCaseCost, TRACE_MODEL, MAX_TIER_BODY_BYTES } from "./lib/trace.js";
 
@@ -58,6 +58,7 @@ async function addTracker({ label, selector, anchor = null, url, pattern = null 
       anchor,
       pattern, // model-derived deterministic extraction regex, validated at training time
       urlPattern: new URL(url).origin,
+      pageUrl: trackedPage(url),
       createdAt: new Date().toISOString(),
       history: [],
     };
@@ -232,7 +233,13 @@ function ebtAnchor(el) {
   return null;
 }
 
-function readAtFunc(selector, anchor) {
+function readAtFunc(selector, anchor, origin) {
+  if (location.origin !== origin) return { ok: false, reason: "origin-changed" };
+  if (/(?:^|\/)(?:login|sign[-_]?in|log[-_]?in|auth|oauth2?|captcha|challenge)(?:\/|$)/i.test(location.pathname) ||
+      [...document.querySelectorAll('input[type="password"], iframe[src*="captcha" i], iframe[src*="challenges.cloudflare.com"]')]
+        .some(el => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0)) {
+    return { ok: false, reason: "sign-in-required" };
+  }
   function ebtAnchor(el) {
     const normalize = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
     const ownText = normalize(el.innerText || el.textContent || "");
@@ -257,7 +264,9 @@ function readAtFunc(selector, anchor) {
     }
     return null;
   }
-  const el = document.querySelector(selector);
+  let el;
+  try { el = document.querySelector(selector); }
+  catch { return { ok: false, reason: "invalid-selector" }; }
   const text = el ? (el.innerText || el.textContent || "").trim() : "";
   if (anchor) {
     const candidates = [];
@@ -286,7 +295,8 @@ function readAtFunc(selector, anchor) {
   return { ok: true, text, verified: false };
 }
 
-function pageTextFunc(maxChars) {
+function pageTextFunc(maxChars, origin) {
+  if (location.origin !== origin) return "";
   const t = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
   return t.slice(0, maxChars);
 }
@@ -295,8 +305,9 @@ function pageTextFunc(maxChars) {
 // frame wins; otherwise the most informative failure wins. Exported for tests.
 export function pickFrameResult(results) {
   if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: "no-frames" };
+  if (results[0]?.frameId === 0 && results[0]?.result?.reason === "sign-in-required") return results[0].result;
   for (const r of results) if (r?.result?.ok) return { ok: true, text: r.result.text, verified: !!r.result.verified, healed: !!r.result.healed };
-  const other = results.map((r) => r?.result).find((x) => x && !x.ok && x.reason !== "selector-not-found");
+  const other = results.map((r) => r?.result).find((x) => x && !x.ok && !["selector-not-found", "origin-changed"].includes(x.reason));
   if (other) return { ok: false, reason: other.reason || "read-failed" };
   return { ok: false, reason: "selector-not-found" };
 }
@@ -324,29 +335,41 @@ async function tabStillOnTrainedOrigin(t, tabId) {
   return matchesTab(t, tab?.url);
 }
 
-async function readTracker(trackerId, tabId, auto = false, background = false) {
+async function readTracker(trackerId, tabId, auto = false, background = false, waitForPage = false) {
   const trackers = await getStore(TRACKERS_KEY, []);
   const t = trackers.find((x) => x.id === trackerId);
   if (!t) return { ok: false, reason: "unknown-tracker" };
 
   // A changed origin is a failed read, so the balance shows as stale, never fresh.
-  if (!(await tabStillOnTrainedOrigin(t, tabId))) {
-    await recordFailure(trackerId, "origin-changed");
-    return { ok: false, reason: "origin-changed" };
-  }
-
-  // Read every frame: a only-first-response tabs.sendMessage broadcast could
-  // return another frame's miss, but executeScript reports all frames.
+  const origin = new URL(t.urlPattern).origin;
+  const deadline = Date.now() + (waitForPage ? 8_000 : 0);
   let res;
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true }, func: readAtFunc, args: [t.selector, t.anchor || null],
-    });
-    res = pickFrameResult(results);
-  } catch {
-    await recordFailure(trackerId, "inject-failed");
-    return { ok: false, reason: "inject-failed" };
-  }
+  do {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) {
+      res = { ok: false, reason: "page-load-failed" };
+      break;
+    }
+    const url = tab.url || tab.pendingUrl;
+    if (waitForPage && tab.status !== "complete") {
+      res = { ok: false, reason: "page-load-failed" };
+    } else if (!matchesTab(t, url)) {
+      const authRedirect = url && /(?:^|[./_-])(?:login|signin|sign-in|auth|oauth2?|captcha|challenge)(?:[./_?#:-]|$)/i.test(url.split(/[?#]/)[0]);
+      res = { ok: false, reason: authRedirect ? "sign-in-required" : "origin-changed" };
+      break;
+    } else {
+      try {
+        const results = await chrome.scripting.executeScript({
+          target: { tabId, allFrames: true }, func: readAtFunc, args: [t.selector, t.anchor || null, origin],
+        });
+        res = pickFrameResult(results);
+      } catch {
+        res = { ok: false, reason: "inject-failed" };
+      }
+      if (res.ok || res.reason === "sign-in-required" || res.reason === "invalid-selector") break;
+    }
+    if (Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 250));
+  } while (Date.now() < deadline);
 
   if (res?.ok) {
     // Deterministic read first, Ember fallback last - the shared, tested
@@ -365,7 +388,7 @@ async function readTracker(trackerId, tabId, auto = false, background = false) {
         if (pageText === undefined) {
           // Page text goes to the paid fallback, so it is read only from the trained site.
           const samples = (await tabStillOnTrainedOrigin(t, tabId))
-            ? await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: pageTextFunc, args: [4000] }).catch(() => [])
+            ? await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: pageTextFunc, args: [4000, origin] }).catch(() => [])
             : [];
           pageText = joinFrameTexts(samples, 4000);
         }
@@ -377,11 +400,12 @@ async function readTracker(trackerId, tabId, auto = false, background = false) {
       await recordFailure(trackerId, result.reason || "read-failed");
       return result;
     }
-    await recordReading(trackerId, { value: result.parsed.value, unit: result.parsed.unit, raw: result.parsed.raw, source: result.source, verified: res.verified, healed: res.healed, ...(result.parsed.kind ? { kind: result.parsed.kind } : {}), ...(typeof result.parsed.total === "number" ? { total: result.parsed.total } : {}), ...(background ? { background: true } : {}) });
+    await recordReading(trackerId, { value: result.parsed.value, unit: result.parsed.unit, raw: result.parsed.raw, source: result.source, verified: res.verified, healed: res.healed, ...(result.parsed.kind ? { kind: result.parsed.kind } : {}), ...(typeof result.parsed.total === "number" ? { total: result.parsed.total } : {}), ...(background ? { background: true, temporaryTab: waitForPage } : {}) });
     return { ok: true, source: result.source, parsed: result.parsed, verified: res.verified, healed: res.healed };
   }
 
   await recordFailure(trackerId, res?.reason || "read-failed");
+  if (res.reason === "origin-changed" || res.reason === "inject-failed") return res;
   return { ok: false, reason: res?.reason || "read-failed", needsRefresh: res?.reason === "selector-not-found" || res?.reason === "anchor-mismatch" };
 }
 
@@ -404,29 +428,67 @@ chrome.tabs?.onUpdated?.addListener((tabId, info, tab) => {
   if (info.status === "complete") updateBadge(tabId, tab.url);
 });
 
-// Keep readings fresh without a click: every few minutes read trackers whose tab is
-// already open on an origin the user already allowed. Local only, never the paid
-// fallback. It never opens, switches to or reloads a tab, so a page that does not
-// update its own number is read as it is; the reading's time is when we looked,
-// not proof that the page's data is current (see formatMeta).
 export const REFRESH_ALARM = "ebt-background-refresh";
+
+const activeRefreshes = new Map();
+const temporaryRefreshTabs = new Set();
+
+function refreshTracker(id) {
+  if (!activeRefreshes.has(id)) {
+    activeRefreshes.set(id, refreshApprovedTracker(id).finally(() => activeRefreshes.delete(id)));
+  }
+  return activeRefreshes.get(id);
+}
+
+async function refreshApprovedTracker(id) {
+  const trackers = await getStore(TRACKERS_KEY, []);
+  const tracker = trackers.find(t => t.id === id);
+  if (!tracker) return { ok: false, reason: "unknown-tracker" };
+  const tabs = await chrome.tabs.query({});
+  const tab = tabs.find(t => matchesTab(tracker, t.url) && !temporaryRefreshTabs.has(t.id));
+  const { origins: granted = [] } = await chrome.permissions.getAll();
+  const [plan] = planBackgroundRefresh([tracker], tabs, granted);
+  if (!plan) return { ok: false, reason: "permission-required" };
+  if (tab) return readTracker(id, tab.id, true, true);
+  let temporary;
+  try {
+    temporary = await chrome.tabs.create({ url: refreshPage(tracker), active: false });
+    temporaryRefreshTabs.add(temporary.id);
+  } catch {
+    await recordFailure(id, "page-load-failed");
+    return { ok: false, reason: "page-load-failed" };
+  }
+  try {
+    return await readTracker(id, temporary.id, true, true, true);
+  } finally {
+    try {
+      await chrome.tabs.remove(temporary.id).catch(async error => {
+        if (await chrome.tabs.get(temporary.id).catch(() => null)) throw error;
+      });
+    } finally {
+      temporaryRefreshTabs.delete(temporary.id);
+    }
+  }
+}
+
 export async function backgroundRefresh() {
   const trackers = await getStore(TRACKERS_KEY, []);
   if (!trackers.length) return [];
   const openTabs = (await chrome.tabs.query({})).filter((x) => x.url && x.id !== undefined).map((x) => ({ id: x.id, url: x.url }));
-  const origins = [...new Set(openTabs.map((x) => originPattern(x.url)).filter(Boolean))];
-  const granted = [];
-  for (const o of origins) if (await chrome.permissions.contains({ origins: [o] })) granted.push(o);
+  const { origins: granted = [] } = await chrome.permissions.getAll();
   const results = [];
   for (const p of planBackgroundRefresh(trackers, openTabs, granted)) {
-    results.push({ id: p.id, res: await readTracker(p.id, p.tabId, true, true) });
+    results.push({ id: p.id, res: await refreshTracker(p.id) });
   }
   return results;
 }
 // Create only if missing: creating an alarm with an existing name restarts its
 // period, and a service worker that wakes more often than that would never tick.
-chrome.alarms?.get?.(REFRESH_ALARM).then((a) => { if (!a) chrome.alarms.create(REFRESH_ALARM, { periodInMinutes: 10 }); });
-chrome.alarms?.onAlarm?.addListener((a) => { if (a.name === REFRESH_ALARM) backgroundRefresh(); });
+chrome.alarms?.get?.(REFRESH_ALARM).then((a) => { if (!a) return chrome.alarms.create(REFRESH_ALARM, { periodInMinutes: 10 }); })
+  .catch(() => console.error("Could not schedule Ember background refresh."));
+chrome.alarms?.onAlarm?.addListener((a) => {
+  if (a.name === REFRESH_ALARM) backgroundRefresh().catch(() => console.error("Ember background refresh failed."));
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
@@ -481,6 +543,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (!existing) return; // should not happen due to earlier check
             existing.selector = msg.picked.selector;
             existing.anchor = msg.picked.anchor || null;
+            existing.pageUrl = trackedPage(msg.picked.url);
             delete existing.lastFailure;
           });
           let derivation = null;
@@ -605,6 +668,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       case "ebt:read-tracker":
         sendResponse(await readTracker(msg.id, msg.tabId, msg.auto === true));
+        break;
+      case "ebt:refresh-tracker":
+        sendResponse(await refreshTracker(msg.id));
         break;
       case "ebt:derive-pattern":
         sendResponse(await derivePattern(msg.id, msg.trainingText));

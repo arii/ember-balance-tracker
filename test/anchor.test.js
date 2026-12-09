@@ -51,7 +51,8 @@ function makeDom(html) {
 function getReadAtFunc(dom) {
   const src = fs.readFileSync("src/background.js", "utf8");
   const funcSrc = extractFunction(src, "readAtFunc");
-  return dom.window.eval("(" + funcSrc + ")");
+  const read = dom.window.eval("(" + funcSrc + ")");
+  return (selector, anchor) => read(selector, anchor, dom.window.location.origin);
 }
 
 test("ebtAnchor: Runware-like tile returns label", () => {

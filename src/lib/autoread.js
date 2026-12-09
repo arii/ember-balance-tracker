@@ -18,7 +18,7 @@ export function trackersForTab(trackers, tabUrl) {
 }
 
 export function readButtonLabel(tracker, tabUrl) {
-  return matchesTab(tracker, tabUrl) ? "Refresh" : "Go to tab";
+  return matchesTab(tracker, tabUrl) || refreshPage(tracker) ? "Refresh" : "Go to tab";
 }
 
 export function autoReadSummary(results) {
@@ -62,8 +62,7 @@ export function badgeFor(trackers, tabUrl, now = Date.now()) {
 // tab is read now (local only, never the paid fallback). One on another open tab is read
 // if the user already allowed Ember on that site, or after one "Allow" click for that
 // exact site (a browser permission prompt; the user can remove it in chrome://extensions).
-// Meta pages are never offered a permission and stay manual. A tracker with no open
-// tab needs the site opened. Nothing is reported as refreshed unless a read succeeded.
+// Meta pages are never offered a permission and stay manual.
 export function hostOf(url) {
   try { return new URL(url).hostname; } catch { return null; }
 }
@@ -80,25 +79,37 @@ export function isMetaHost(host) {
   return typeof host === "string" && (host === "meta.ai" || host.endsWith(".meta.ai"));
 }
 
+export function trackedPage(url) {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.origin + u.pathname : null;
+  } catch { return null; }
+}
+
+export function refreshPage(tracker) {
+  if (!matchesTab(tracker, tracker.pageUrl) || !originPattern(tracker.pageUrl) || isMetaHost(hostOf(tracker.pageUrl))) return null;
+  return trackedPage(tracker.pageUrl);
+}
+
 export function planRefreshAll(trackers, activeUrl, openTabs, grantedOrigins = []) {
   return (trackers || []).map((t) => {
     const base = { id: t.id, label: t.label };
     if (matchesTab(t, activeUrl)) return { ...base, action: "read" };
     const tab = (openTabs || []).find((x) => matchesTab(t, x.url));
-    if (!tab) return { ...base, action: "open" };
-    const origin = originPattern(tab.url);
-    const host = hostOf(tab.url);
-    if (!origin || isMetaHost(host)) return { ...base, action: "switch" };
-    if (grantedOrigins.includes(origin)) return { ...base, action: "read", tabId: tab.id };
-    return { ...base, action: "allow", tabId: tab.id, origin, host };
+    const url = tab?.url ?? refreshPage(t);
+    if (!url) return { ...base, action: "open" };
+    const origin = originPattern(url);
+    const host = new URL(url).host;
+    if (!origin || isMetaHost(hostOf(url))) return { ...base, action: "switch" };
+    const target = tab ? { tabId: tab.id } : {};
+    if (grantedOrigins.includes(origin)) return { ...base, action: "read", ...target };
+    return { ...base, action: "allow", ...target, origin, host };
   });
 }
 
-// Background tick: read only what needs no click and no new grant, i.e. trackers
-// whose already-open https tab sits on an origin the user already allowed.
-// Everything else is left alone (no opening, no switching, no reloading).
+// Background ticks never prompt for permissions or use activeTab grants.
 export function planBackgroundRefresh(trackers, openTabs, grantedOrigins = []) {
-  return planRefreshAll(trackers, null, openTabs, grantedOrigins).filter((p) => p.action === "read" && p.tabId !== undefined);
+  return planRefreshAll(trackers, null, openTabs, grantedOrigins).filter((p) => p.action === "read");
 }
 
 // Add a reading to history. A background reading that repeats the previous
@@ -118,7 +129,11 @@ export function appendReading(history, entry, cap = 500) {
 }
 
 const REASON_TEXT = {
-  "selector-not-found": "number not found, check you are signed in",
+  "sign-in-required": "Sign in required",
+  "selector-not-found": "number not found, check the page or use Re-track",
+  "page-load-failed": "could not load the tracked page",
+  "permission-required": "site access is not approved",
+  "origin-changed": "page left the approved origin",
   "anchor-mismatch": "page layout changed, use Re-track",
   "anchor-ambiguous": "more than one matching number, use Re-track",
   empty: "number is empty right now",
