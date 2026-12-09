@@ -1,0 +1,145 @@
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:https";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, expect, test } from "@playwright/test";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const alarmName = "ebt-background-refresh";
+
+test("real MV3 refresh uses the browser session, reports failures, and closes its tab", async () => {
+  const artifacts = join(root, "test", "artifacts");
+  await mkdir(artifacts, { recursive: true });
+  const dir = await mkdtemp(join(artifacts, "refresh-"));
+  const keyPath = join(dir, "key.pem");
+  const certPath = join(dir, "cert.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+    "-keyout", keyPath, "-out", certPath, "-days", "1"], { stdio: "ignore" });
+  let balance = 50;
+  let renderBalance = true;
+  let requestCount = 0;
+  let unauthorizedRequests = 0;
+  const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
+    res.setHeader("content-type", "text/html");
+    if (req.url === "/start") {
+      res.setHeader("set-cookie", "fixture=authorized; Path=/; Secure; HttpOnly; SameSite=Lax");
+      res.end('<script>localStorage.setItem("ready", "yes")</script>');
+    } else if (req.url === "/billing") {
+      if (req.headers.host.startsWith("127.0.0.1")) unauthorizedRequests++;
+      requestCount++;
+      if (req.headers.cookie !== "fixture=authorized") {
+        res.writeHead(302, { location: "/login" }).end();
+        return;
+      }
+      res.end('<h1>Credit dashboard</h1><p>Credits left</p><script>' +
+        'if (localStorage.getItem("ready") === "yes") setTimeout(() => {' +
+        (renderBalance ? 'document.body.insertAdjacentHTML("beforeend", ' +
+          JSON.stringify('<strong id="credits">$' + balance + '</strong>') + ');' : '') +
+        '}, 350);</script>');
+    } else if (req.url === "/login") {
+      res.end('<h1>Sign in</h1><form><input type="password" aria-label="Password"></form><strong id="credits">$999</strong>');
+    } else {
+      res.end("<title>Fixture</title>");
+    }
+  });
+
+  let context;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, resolve);
+    });
+    const port = server.address().port;
+    const origin = "https://localhost:" + port;
+    const unapproved = "https://127.0.0.1:" + port;
+    const unpacked = join(dir, "extension");
+    await cp(join(root, "src"), join(unpacked, "src"), { recursive: true });
+    const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
+    expect(manifest.host_permissions).toEqual([]);
+    // Headless Chromium cannot accept the browser's native confirmation dialog.
+    // Give the fixture origin a real browser host grant; no extension API is replaced.
+    manifest.host_permissions = [origin + "/*", "https://localhost/*"];
+    await writeFile(join(unpacked, "manifest.json"), JSON.stringify(manifest));
+    context = await chromium.launchPersistentContext("", {
+      channel: "chromium",
+      ignoreHTTPSErrors: true,
+      args: ["--ignore-certificate-errors", "--load-extension=" + unpacked, "--disable-extensions-except=" + unpacked],
+    });
+    const errors = [];
+    context.on("weberror", event => errors.push(event.error().message));
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    const popup = await context.newPage();
+    await popup.goto(new URL("/src/popup/popup.html", worker.url()).href);
+    await expect(popup).toHaveTitle("Ember Balance Tracker");
+    const provider = await context.newPage();
+    await provider.goto(origin + "/start");
+    await provider.goto(origin + "/billing");
+    await expect(provider.locator("#credits")).toHaveText("$50");
+    const tabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/billing")).id);
+    const message = data => popup.evaluate(msg => chrome.runtime.sendMessage(msg), data);
+    const trackers = async () => (await message({ type: "ebt:list" })).trackers;
+    expect(await message({ type: "ebt:arm-training", tabId, label: "Fixture credits" })).toMatchObject({ ok: true });
+    await provider.locator("#credits").click();
+    await expect.poll(async () => (await trackers())[0]?.history[0]?.value).toBe(50);
+    const [trained] = await trackers();
+    expect(trained.pageUrl).toBe(origin + "/billing");
+    expect(await message({ type: "ebt:set-display", id: trained.id, display: "percent", total: 100 })).toMatchObject({ ok: true });
+    await provider.close();
+    await expect(popup.locator(".t-value")).toHaveText("50% left");
+    const openTabs = () => worker.evaluate(async () => (await chrome.tabs.query({})).map(t => t.url));
+    const baselineTabs = await openTabs();
+
+    balance = 42;
+    await popup.locator("#refresh-all").click();
+    await expect(popup.locator(".t-value")).toHaveText("42% left");
+    await expect(popup.locator(".t-meta")).toContainText("background read of the tracked page");
+    await expect(popup.locator("#status")).toHaveText("Refreshed all 1.");
+    const good = (await trackers())[0].history.at(-1);
+    expect(good.value).toBe(42);
+    expect(Date.parse(good.ts)).toBeGreaterThan(Date.parse(trained.history[0].ts));
+    expect(await openTabs()).toEqual(baselineTabs);
+
+    const denied = await message({ type: "ebt:add-tracker", label: "Not approved", selector: "#credits", url: unapproved + "/billing" });
+    expect(await message({ type: "ebt:refresh-tracker", id: denied.tracker.id })).toMatchObject({ ok: false, reason: "permission-required" });
+    expect(unauthorizedRequests).toBe(0);
+    await message({ type: "ebt:delete-tracker", id: denied.tracker.id });
+
+    const otherPort = "https://localhost:" + (port === 8443 ? 9443 : 8443);
+    const coveredButNotApproved = await message({ type: "ebt:add-tracker", label: "Other port", selector: "#credits", url: otherPort + "/billing" });
+    expect(await message({ type: "ebt:refresh-tracker", id: coveredButNotApproved.tracker.id })).toMatchObject({ ok: false, reason: "permission-required" });
+    await message({ type: "ebt:delete-tracker", id: coveredButNotApproved.tracker.id });
+
+    await expect.poll(() => worker.evaluate(name => chrome.alarms.get(name), alarmName)).toMatchObject({ name: alarmName, periodInMinutes: 10 });
+    const beforeTick = requestCount;
+    balance = 35;
+    await worker.evaluate(name => chrome.alarms.create(name, { when: Date.now() + 100 }), alarmName);
+    await expect(popup.locator(".t-value")).toHaveText("35% left", { timeout: 10_000 });
+    expect(requestCount).toBeGreaterThan(beforeTick);
+    await expect.poll(openTabs).toEqual(baselineTabs);
+    const lastGood = (await trackers())[0].history;
+
+    await context.clearCookies();
+    await popup.locator("#refresh-all").click();
+    await expect(popup.locator("#refresh-report")).toContainText("Sign in required");
+    await expect(popup.locator(".t-meta").getByRole("link", { name: "Open page" })).toHaveAttribute("href", origin + "/billing");
+    expect((await trackers())[0].history).toEqual(lastGood);
+    expect(await openTabs()).toEqual(baselineTabs);
+
+    const signIn = await context.newPage();
+    await signIn.goto(origin + "/start");
+    await signIn.close();
+    renderBalance = false;
+    await popup.locator("#refresh-all").click();
+    await expect(popup.locator("#refresh-report")).toContainText("number not found", { timeout: 12_000 });
+    expect((await trackers())[0].history).toEqual(lastGood);
+    expect((await trackers())[0].lastFailure.reason).toBe("selector-not-found");
+    expect(await openTabs()).toEqual(baselineTabs);
+    expect(errors).toEqual([]);
+  } finally {
+    await context?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});

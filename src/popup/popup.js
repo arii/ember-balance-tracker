@@ -5,7 +5,7 @@ import { formatValue, formatMeta, titleFor, isStale, isUnverified, rowState } fr
 import { displayValue, readingView, foreignSameSiteFrames } from "../lib/display.js";
 import { parseTags, tagProblem, toolsForTask, fitRows, FIT_NOTE } from "../lib/task-fit.js";
 import { describeReadFailure } from "../lib/messages.js";
-import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, originPattern } from "../lib/autoread.js";
+import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, trackedPage, refreshPage } from "../lib/autoread.js";
 
 const $ = (sel) => document.querySelector(sel);
 const status = (msg, isError = false) => {
@@ -17,6 +17,16 @@ const status = (msg, isError = false) => {
 async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
+}
+
+function openPageLink(tracker) {
+  const href = trackedPage(matchesTab(tracker, tracker.pageUrl) ? tracker.pageUrl : tracker.urlPattern);
+  const link = document.createElement("a");
+  link.textContent = "Open page";
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener";
+  return link;
 }
 
 let reading = new Set();
@@ -49,7 +59,12 @@ async function render() {
     const meta = document.createElement("span");
     meta.className = "t-meta";
     if (t.lastFailure && last && t.lastFailure.ts > last.ts) meta.classList.add("stale");
+    const needsSignIn = t.lastFailure?.reason === "sign-in-required";
     meta.textContent = last ? formatMeta(t) : "";
+    if (needsSignIn) {
+      meta.classList.add("stale");
+      meta.append(meta.textContent ? " Sign in required. " : "Sign in required. ", openPageLink(t));
+    }
     const actions = document.createElement("span");
     actions.className = "t-actions";
     const readBtn = document.createElement("button");
@@ -63,7 +78,7 @@ async function render() {
     retrainBtn.title = "Pick the number on the page again (use this after the page layout changed)";
     retrainBtn.addEventListener("click", async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.url?.startsWith(t.urlPattern)) {
+      if (!matchesTab(t, tab?.url)) {
         status(`Open ${t.urlPattern} first, then click Re-track.`, true);
         return;
       }
@@ -213,21 +228,23 @@ async function readTracker(t) {
   clearRefreshReport();
   status(`Reading ${t.label}...`);
   const tab = await activeTab();
-  if (!tab?.id) return status("No active tab.", true);
-  if (!tab.url?.startsWith(t.urlPattern)) {
+  const direct = matchesTab(t, tab?.url);
+  if (!direct && !refreshPage(t)) {
     // Find the dashboard's already-open tab instead of making the user hunt
     // for it. Page access still needs a click on that tab (activeTab grants
     // cover only the tab the extension was invoked on), so switch there and
     // ask for one more click; the notice below survives the popup closing.
     const tabs = await chrome.tabs.query({});
-    const found = tabs.find((x) => x.url?.startsWith(t.urlPattern));
+    const found = tabs.find((x) => matchesTab(t, x.url));
     if (!found?.id) return status(`Open ${t.urlPattern} first (sign in if needed), then read again.`, true);
     await chrome.storage.session.set({ ebtNotice: `Found your ${t.label} tab. Click the Ember icon there and it reads automatically.` });
     await chrome.tabs.update(found.id, { active: true });
     if (found.windowId !== undefined) await chrome.windows.update(found.windowId, { focused: true }).catch(() => {});
     return;
   }
-  const res = await chrome.runtime.sendMessage({ type: "ebt:read-tracker", id: t.id, tabId: tab.id });
+  const res = await chrome.runtime.sendMessage(direct
+    ? { type: "ebt:read-tracker", id: t.id, tabId: tab.id }
+    : { type: "ebt:refresh-tracker", id: t.id });
   if (res?.ok) {
     status(""); // the row already shows the new value and "just now"
     render();
@@ -235,7 +252,7 @@ async function readTracker(t) {
     status(describeReadFailure(res.reason, t.label), true);
     render();
   } else if (res?.needsRefresh) {
-    status(`Can't find the balance on this page. Refresh the page (sign in if asked), then try again.`, true);
+    status("Balance selector not found. Check the page or use Re-track.", true);
     render();
   } else {
     status(describeReadFailure(res?.reason, t.label), true);
@@ -361,23 +378,27 @@ render();
 renderEmberLine();
 showFrameNote();
 showNotice().then(autoRead);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.trackers) void render();
+});
 
-$("#refresh-all").addEventListener("click", async () => {
+async function refreshAll() {
   hideUndo();
   clearRefreshReport();
   const { trackers } = await chrome.runtime.sendMessage({ type: "ebt:list" });
   const tab = await activeTab();
   const openTabs = (await chrome.tabs.query({})).filter((x) => x.url && x.id !== undefined).map((x) => ({ id: x.id, url: x.url }));
-  const origins = [...new Set(openTabs.map((x) => originPattern(x.url)).filter(Boolean))];
-  const granted = [];
-  for (const o of origins) if (await chrome.permissions.contains({ origins: [o] })) granted.push(o);
+  const { origins: granted = [] } = await chrome.permissions.getAll();
   const plan = planRefreshAll(trackers, tab?.url, openTabs, granted);
   status(`Refreshing ${plan.length} balance${plan.length === 1 ? "" : "s"}...`);
   const results = {};
   for (const p of plan) {
     if (p.action !== "read") continue;
     reading.add(p.id);
-    results[p.id] = (await chrome.runtime.sendMessage({ type: "ebt:read-tracker", id: p.id, tabId: p.tabId ?? tab.id, auto: true })) || { ok: false };
+    const isActive = matchesTab(trackers.find(t => t.id === p.id), tab?.url);
+    results[p.id] = (await chrome.runtime.sendMessage(isActive
+      ? { type: "ebt:read-tracker", id: p.id, tabId: tab.id, auto: true }
+      : { type: "ebt:refresh-tracker", id: p.id })) || { ok: false };
     reading.delete(p.id);
   }
   const lines = summarizeRefreshAll(plan, results);
@@ -386,12 +407,16 @@ $("#refresh-all").addEventListener("click", async () => {
   report.replaceChildren(...lines.map((l, i) => {
     if (!/not refreshed/.test(l)) return null;
     const li = document.createElement("li"); li.textContent = l;
-    if (/not refreshed/.test(l)) li.className = "error";
+    li.className = "error";
+    const tracker = trackers.find(t => t.id === plan[i].id);
+    if (results[tracker.id]?.reason === "sign-in-required" || plan[i].action === "open") {
+      li.append(" ", openPageLink(tracker));
+    }
     if (plan[i].action === "switch") {
       const sw = document.createElement("button"); sw.className = "secondary"; sw.textContent = "Switch to tab";
       sw.addEventListener("click", async () => {
         const t = trackers.find((x) => x.id === plan[i].id);
-        const found = (await chrome.tabs.query({})).find((x) => x.url?.startsWith(t.urlPattern));
+        const found = (await chrome.tabs.query({})).find((x) => matchesTab(t, x.url));
         if (found?.id) { await chrome.tabs.update(found.id, { active: true }); if (found.windowId !== undefined) await chrome.windows.update(found.windowId, { focused: true }).catch(() => {}); }
       });
       li.append(" ", sw);
@@ -408,8 +433,9 @@ $("#refresh-all").addEventListener("click", async () => {
           li.textContent = `${p.label}: not refreshed (you did not allow ${p.host}).`;
           return;
         }
-        const res = (await chrome.runtime.sendMessage({ type: "ebt:read-tracker", id: p.id, tabId: p.tabId, auto: true })) || { ok: false };
+        const res = (await chrome.runtime.sendMessage({ type: "ebt:refresh-tracker", id: p.id })) || { ok: false };
         li.textContent = summarizeRefreshAll([{ id: p.id, label: p.label, action: "read" }], { [p.id]: res })[0];
+        if (res.reason === "sign-in-required") li.append(" ", openPageLink(tracker));
         li.className = res.ok ? "" : "error";
         await render();
       });
@@ -421,5 +447,12 @@ $("#refresh-all").addEventListener("click", async () => {
   const bad = lines.filter((l) => /not refreshed/.test(l)).length;
   await render();
   status(bad ? "" : `Refreshed all ${lines.length}.`);
-});
+}
 
+$("#refresh-all").addEventListener("click", async () => {
+  const button = $("#refresh-all");
+  button.disabled = true;
+  try { await refreshAll(); }
+  catch { status("Refresh failed. Try again or open the tracked page.", true); }
+  finally { button.disabled = false; }
+});
