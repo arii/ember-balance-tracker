@@ -50,13 +50,14 @@ async function setSession(key, value) {
   await chrome.storage.session.set({ [key]: value });
 }
 
-async function addTracker({ label, selector, anchor = null, url, pattern = null }) {
+async function addTracker({ label, selector, anchor = null, url, pattern = null }, anchorUnit = null) {
   return updateTrackers((trackers) => {
     const tracker = {
       id: crypto.randomUUID(),
       label,
       selector,
       anchor,
+      ...(anchorUnit ? { anchorUnit } : {}),
       pattern, // model-derived deterministic extraction regex, validated at training time
       urlPattern: new URL(url).origin,
       pageUrl: trackedPage(url),
@@ -275,12 +276,16 @@ function readAtFunc(selector, anchor, origin) {
     for (const c of all) {
       if (!c.children.length) {
         const t = (c.innerText || c.textContent || "").trim();
-        if (t && /\d/.test(t) && /^[\s$€£+-]*\d[\d.,]*\s*[a-z%]{0,12}(\s+[a-z]{1,12})?$/i.test(t.trim()) && ebtAnchor(c) === anchor) {
+        if (t && /^(?:[\s$€£+-]*|[+-]?(?:USD\s+|R\$\s*))\d[\d.,]*\s*[a-z%]{0,12}(\s+[a-z]{1,12})?$/i.test(t) && ebtAnchor(c) === anchor) {
           candidates.push(c);
         }
       }
     }
     if (candidates.length > 1) {
+      if (candidates.includes(el)) {
+        const alternatives = candidates.filter(c => c !== el).map(c => (c.innerText || c.textContent || "").trim());
+        return { ok: false, reason: "anchor-ambiguous", selectedText: text, alternatives };
+      }
       return { ok: false, reason: "anchor-ambiguous" };
     }
     if (el && text && ebtAnchor(el) === anchor && (candidates.length === 0 || (candidates.length === 1 && candidates[0] === el))) {
@@ -302,17 +307,38 @@ function pageTextFunc(maxChars, origin) {
   return t.slice(0, maxChars);
 }
 
+const normalizedBalanceUnit = unit =>
+  unit?.toLowerCase().replace(/^(credit|point|token|hr|hour|minute)s$/, "$1") || null;
+
 // Merge per-frame reads: conflicting hits are ambiguous, and a hit beats a miss.
-export function pickFrameResult(results) {
+export function pickFrameResult(results, anchorUnit = null) {
   if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: "no-frames" };
   if (results[0]?.frameId === 0 && results[0]?.result?.reason === "sign-in-required") return results[0].result;
-  const hits = results.flatMap((r) => r?.result?.ok ? [r.result] : []);
+  const unitOf = text => normalizedBalanceUnit(parseBalance(text).unit);
+  const reads = results.map(frame => {
+    const result = frame?.result;
+    if (result?.selectedText) {
+      if (anchorUnit && unitOf(result.selectedText) === anchorUnit && result.alternatives.every(text => {
+        const unit = unitOf(text);
+        return unit && unit !== anchorUnit;
+      })) {
+        return { ok: true, text: result.selectedText, verified: true };
+      }
+      return { ok: false, reason: "anchor-ambiguous" };
+    }
+    if (anchorUnit && result?.ok && result.healed) {
+      const unit = unitOf(result.text);
+      if (unit && unit !== anchorUnit) return { ok: false, reason: "anchor-mismatch" };
+    }
+    return result;
+  });
+  const hits = reads.filter(result => result?.ok);
   if (hits.length) {
     const [first] = hits;
     if (hits.some((hit) => hit.text !== first.text)) return { ok: false, reason: "anchor-ambiguous" };
     return { ok: true, text: first.text, verified: !!first.verified, healed: !!first.healed };
   }
-  const other = results.map((r) => r?.result).find((x) => x && !x.ok && !["selector-not-found", "origin-changed"].includes(x.reason));
+  const other = reads.find((x) => x && !x.ok && !["selector-not-found", "origin-changed"].includes(x.reason));
   if (other) return { ok: false, reason: other.reason || "read-failed" };
   return { ok: false, reason: "selector-not-found" };
 }
@@ -367,7 +393,7 @@ async function readTracker(trackerId, tabId, auto = false, background = false, w
         const results = await chrome.scripting.executeScript({
           target: { tabId, allFrames: true }, func: readAtFunc, args: [t.selector, t.anchor || null, origin],
         });
-        res = pickFrameResult(results);
+        res = pickFrameResult(results, t.anchorUnit);
       } catch {
         res = { ok: false, reason: "inject-failed" };
       }
@@ -525,11 +551,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         await setSession(PENDING_KEY, null);
-        if (!parseBalance(msg.picked.text).ok) {
+        const parsed = parseBalance(msg.picked.text);
+        if (!parsed.ok) {
           await chrome.tabs.sendMessage(pending.tabId, { type: "ebt:cancel-training" }).catch(() => {});
           sendResponse({ ok: false, reason: "that text is not a number, nothing was saved" });
           break;
         }
+        const anchorUnit = normalizedBalanceUnit(parsed.unit);
         if (pending.trackerId) {
           const trackers = await getStore(TRACKERS_KEY, []);
           const tracker = trackers.find(t => t.id === pending.trackerId);
@@ -543,12 +571,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false, reason: "origin-mismatch" });
             break;
           }
-          const parsed = parseBalance(msg.picked.text);
           const canReusePattern = await updateTrackers((trackers) => {
             const existing = trackers.find(t => t.id === pending.trackerId);
             if (!existing) return; // should not happen due to earlier check
             existing.selector = msg.picked.selector;
             existing.anchor = msg.picked.anchor || null;
+            existing.anchorUnit = anchorUnit;
             existing.pageUrl = trackedPage(msg.picked.url);
             delete existing.lastFailure;
             if (existing.pattern && validatePattern(existing.pattern, msg.picked.text, parsed.value).accepted) return true;
@@ -571,9 +599,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await chrome.tabs.sendMessage(pending.tabId, { type: "ebt:cancel-training" }).catch(() => {});
           sendResponse({ ok: true, trackerId: tracker.id });
         } else {
-          const tracker = await addTracker({ label: pending.label, selector: msg.picked.selector, anchor: msg.picked.anchor || null, url: msg.picked.url });
+          const tracker = await addTracker({ label: pending.label, selector: msg.picked.selector, anchor: msg.picked.anchor || null, url: msg.picked.url },
+            anchorUnit);
           await recordReading(tracker.id, {
-            value: parseBalance(msg.picked.text).value, unit: parseBalance(msg.picked.text).unit,
+            value: parsed.value, unit: parsed.unit,
             raw: msg.picked.text, source: "training",
           });
           const derivation = await derivePattern(tracker.id, msg.picked.text);
