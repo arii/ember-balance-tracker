@@ -135,6 +135,19 @@ test("budgetAllows fails closed on an untrustworthy cap", async () => {
   }
 });
 
+test("rejected credentials do not spend or hide costs, but reservations still protect the cap", async () => {
+  const { budgetAllows } = await import("../src/lib/trace.js");
+  const rejected = makeTraceEntry({ ok: false, status: 401, error: "http-401" });
+  const entries = [rejected, { pending: true, reservedUsd: 0.32 }];
+  const settled = summarizeTrace(entries, { includeReservations: false });
+  assert.equal(settled.costUsd, 0);
+  assert.equal(settled.failedCalls, 1);
+  assert.equal(settled.pendingReservations, 1);
+  assert.equal(rejected.usageKnown, false);
+  assert.equal(budgetAllows(entries, 0.32).allowed, false);
+  assert.equal(budgetAllows([rejected], 0.32).allowed, true);
+});
+
 test("malformed and legacy trace entries are never counted as free", () => {
   const negative = makeTraceEntry({ usage: { prompt_tokens: -5, completion_tokens: 10 } });
   assert.equal(negative.usageKnown, false, "negative token counts are unknown, not valid");

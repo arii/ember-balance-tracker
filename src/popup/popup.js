@@ -284,7 +284,7 @@ async function renderEmberLine() {
   const line = $("#ember-line");
   const { settings } = await chrome.storage.local.get("settings");
   const { emberTrace } = await chrome.storage.local.get("emberTrace");
-  const s = summarizeTrace(emberTrace || []);
+  const s = summarizeTrace(emberTrace || [], { includeReservations: false });
   const spend = s.calls
     ? ` · ${s.calls} call${s.calls === 1 ? "" : "s"}${s.costUsd == null ? " (cost unknown)" : ` · ≈$${s.costUsd.toFixed(6)}`}`
     : "";
@@ -323,7 +323,7 @@ async function showFrameNote() {
   open.className = "secondary";
   open.type = "button";
   open.textContent = `Open ${frames[0].host}`;
-  open.addEventListener("click", async () => { await chrome.tabs.update(tab.id, { url: frames[0].url }); window.close(); });
+  open.addEventListener("click", async () => { await chrome.tabs.create({ url: frames[0].url }); window.close(); });
   note.append(msg, open);
   note.hidden = false;
 }

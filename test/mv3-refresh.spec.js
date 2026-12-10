@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const alarmName = "ebt-background-refresh";
 
 test("real MV3 refresh uses the browser session, reports failures, and closes its tab", async () => {
-  test.setTimeout(45_000);
+  test.setTimeout(60_000);
   const artifacts = join(root, "test", "artifacts");
   await mkdir(artifacts, { recursive: true });
   const dir = await mkdtemp(join(artifacts, "refresh-"));
@@ -25,9 +25,17 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
   let showSelectedBalance = true;
   let requestCount = 0;
   let unauthorizedRequests = 0;
+  let rejectedCalls = 0;
   const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
     res.setHeader("content-type", "text/html");
-    if (req.url === "/start") {
+    if (req.url === "/chat/completions" && req.method === "POST") {
+      rejectedCalls++;
+      res.writeHead(401).end();
+    } else if (req.url === "/paid") {
+      res.end('<strong id="credits">Balance unavailable</strong>');
+    } else if (req.url === "/frame-parent") {
+      res.end(`<iframe src="https://sub.localhost:${server.address().port}/frame"></iframe>`);
+    } else if (req.url === "/start") {
       res.setHeader("set-cookie", "fixture=authorized; Path=/; Secure; HttpOnly; SameSite=Lax");
       res.end('<script>localStorage.setItem("ready", "yes")</script>');
     } else if (req.url === "/billing" || req.url === "/other-balance") {
@@ -207,6 +215,52 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     expect((await trackers())[0].history).toEqual(mixedHistory);
     await expect.poll(openTabs).toEqual(baselineTabs);
     expect(errors).toEqual([]);
+
+    const paidPage = await context.newPage();
+    await paidPage.goto(origin + "/paid");
+    const paidTabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/paid")).id);
+    const paid = await message({ type: "ebt:add-tracker", label: "Paid fallback fixture", selector: "#credits", url: paidPage.url() });
+    await worker.evaluate(apiBase => chrome.storage.local.set({
+      settings: { apiBase, apiKey: "fixture-rejected", emberEnabled: true, allowPageText: true },
+    }), origin);
+    const results = [];
+    for (let i = 0; i < 8; i++) {
+      results.push((await message({ type: "ebt:read-tracker", id: paid.tracker.id, tabId: paidTabId })).reason);
+    }
+    expect(results).toEqual(Array(8).fill("http-401"));
+    expect(rejectedCalls).toBe(8);
+    const options = await context.newPage();
+    await options.goto(new URL("/src/options/options.html", worker.url()).href);
+    await expect(options.locator("#trace-summary")).toHaveText("8 AI calls (8 failed) · 0 tokens · ≈ $0.000000 of your $2 cap");
+    await options.screenshot({ path: join(artifacts, "mv3-budget-401.png") });
+
+    const parent = await context.newPage();
+    await parent.goto(origin + "/frame-parent");
+    const newPopupPromise = context.waitForEvent("page");
+    await worker.evaluate(url => chrome.tabs.create({ url, active: false }), popup.url());
+    const framePopup = await newPopupPromise;
+    await expect(framePopup.getByRole("button", { name: "Open sub.localhost" })).toBeVisible();
+    const newTab = context.waitForEvent("page", { timeout: 5_000 });
+    await framePopup.getByRole("button", { name: "Open sub.localhost" }).click();
+    await expect(await newTab).toHaveURL(`https://sub.localhost:${port}/frame`);
+    expect(parent.url()).toBe(origin + "/frame-parent");
+
+    const lookalike = await context.newPage();
+    await lookalike.goto(`https://localhost.localhost:${port}/paid`);
+    await worker.evaluate(async () => {
+      const { trackers } = await chrome.storage.local.get("trackers");
+      await chrome.storage.local.set({
+        trackers: [...trackers, { id: "exact-origin", label: "Exact origin fixture", urlPattern: "https://localhost", selector: "#credits", history: [] }],
+      });
+    });
+    const lookalikePopupPromise = context.waitForEvent("page");
+    await worker.evaluate(url => chrome.tabs.create({ url, active: false }), popup.url());
+    const lookalikePopup = await lookalikePopupPromise;
+    const exactRow = lookalikePopup.locator("#tracker-list > li").filter({ hasText: "Exact origin fixture" });
+    await expect(exactRow.getByRole("button", { name: "Go to tab" })).toBeVisible();
+    await exactRow.locator(".more summary").click();
+    await exactRow.getByRole("button", { name: "Re-track" }).click({ timeout: 5_000 });
+    await expect(lookalikePopup.locator("#status")).toContainText("Open https://localhost first");
   } finally {
     await context?.close();
     server.closeAllConnections();
