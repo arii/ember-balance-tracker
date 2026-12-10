@@ -18,6 +18,7 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     "-keyout", keyPath, "-out", certPath, "-days", "1"], { stdio: "ignore" });
   let balance = 50;
   let renderBalance = true;
+  let redesigned = false;
   let requestCount = 0;
   let unauthorizedRequests = 0;
   const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
@@ -35,7 +36,7 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
       res.end('<h1>Credit dashboard</h1><p>Credits left</p><script>' +
         'if (localStorage.getItem("ready") === "yes") setTimeout(() => {' +
         (renderBalance ? 'document.body.insertAdjacentHTML("beforeend", ' +
-          JSON.stringify('<strong id="credits">$' + balance + '</strong>') + ');' : '') +
+          JSON.stringify('<strong id="credits">$' + balance + (redesigned ? ' remaining (previously 50)' : '') + '</strong>') + ');' : '') +
         '}, 350);</script>');
     } else if (req.url === "/login") {
       res.end('<h1>Sign in</h1><form><input type="password" aria-label="Password"></form><strong id="credits">$999</strong>');
@@ -135,6 +136,30 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     expect((await trackers())[0].history).toEqual(lastGood);
     expect((await trackers())[0].lastFailure.reason).toBe("selector-not-found");
     expect(await openTabs()).toEqual(baselineTabs);
+
+    await worker.evaluate(async () => {
+      const { trackers } = await chrome.storage.local.get("trackers");
+      trackers[0].pattern = "(50)";
+      trackers[0].emberStatus = { ok: true, reason: null };
+      await chrome.storage.local.set({ trackers });
+    });
+    redesigned = true;
+    renderBalance = true;
+    balance = 30;
+    const newProvider = await context.newPage();
+    await newProvider.goto(origin + "/billing");
+    const newTabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/billing")).id);
+    expect(await message({ type: "ebt:arm-training", tabId: newTabId, label: trained.label, trackerId: trained.id })).toMatchObject({ ok: true });
+    await newProvider.locator("#credits").click();
+    await expect.poll(async () => (await trackers())[0].history.at(-1)?.value).toBe(30);
+    await newProvider.close();
+    await popup.locator("#refresh-all").click();
+    await expect(popup.locator(".t-value")).toHaveText("30% left");
+    await expect.poll(async () => (await trackers())[0].history.at(-1)?.source).toBe("dom");
+    const [retrained] = await trackers();
+    expect(retrained.history.at(-1)).toMatchObject({ value: 30, source: "dom" });
+    expect(retrained.pattern).toBeFalsy();
+    expect(retrained.emberStatus).toBeFalsy();
     expect(errors).toEqual([]);
   } finally {
     await context?.close();
