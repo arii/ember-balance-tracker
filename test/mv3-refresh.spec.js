@@ -19,6 +19,7 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
   let balance = 50;
   let renderBalance = true;
   let redesigned = false;
+  let showFrames = false;
   let requestCount = 0;
   let unauthorizedRequests = 0;
   const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
@@ -26,18 +27,20 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     if (req.url === "/start") {
       res.setHeader("set-cookie", "fixture=authorized; Path=/; Secure; HttpOnly; SameSite=Lax");
       res.end('<script>localStorage.setItem("ready", "yes")</script>');
-    } else if (req.url === "/billing") {
+    } else if (req.url === "/billing" || req.url === "/other-balance") {
       if (req.headers.host.startsWith("127.0.0.1")) unauthorizedRequests++;
       requestCount++;
       if (req.headers.cookie !== "fixture=authorized") {
         res.writeHead(302, { location: "/login" }).end();
         return;
       }
+      const amount = req.url === "/other-balance" ? 90 : balance;
       res.end('<h1>Credit dashboard</h1><p>Credits left</p><script>' +
         'if (localStorage.getItem("ready") === "yes") setTimeout(() => {' +
         (renderBalance ? 'document.body.insertAdjacentHTML("beforeend", ' +
-          JSON.stringify('<strong id="credits">$' + balance + (redesigned ? ' remaining (previously 50)' : '') + '</strong>') + ');' : '') +
-        '}, 350);</script>');
+          JSON.stringify('<strong id="credits">$' + amount + (redesigned ? ' remaining (previously 50)' : '') + '</strong>') + ');' : '') +
+        '}, 350);</script>' +
+        (showFrames && req.url === "/billing" ? '<iframe src="/other-balance"></iframe>' : ''));
     } else if (req.url === "/login") {
       res.end('<h1>Sign in</h1><form><input type="password" aria-label="Password"></form><strong id="credits">$999</strong>');
     } else {
@@ -160,6 +163,20 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     expect(retrained.history.at(-1)).toMatchObject({ value: 30, source: "dom" });
     expect(retrained.pattern).toBeFalsy();
     expect(retrained.emberStatus).toBeFalsy();
+
+    redesigned = false;
+    showFrames = true;
+    balance = 70;
+    const framedProvider = await context.newPage();
+    await framedProvider.goto(origin + "/billing");
+    await expect(framedProvider.locator("#credits")).toHaveText("$70");
+    await expect(framedProvider.frameLocator("iframe").locator("#credits")).toHaveText("$90");
+    await popup.locator("#refresh-all").click();
+    await expect(popup.locator("#refresh-report")).toContainText("more than one matching number");
+    await expect(popup.locator(".t-value")).toHaveText("30% left");
+    expect((await trackers())[0].history).toEqual(retrained.history);
+    expect((await trackers())[0].lastFailure.reason).toBe("anchor-ambiguous");
+    await framedProvider.close();
     expect(errors).toEqual([]);
   } finally {
     await context?.close();
