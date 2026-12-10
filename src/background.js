@@ -302,12 +302,16 @@ function pageTextFunc(maxChars, origin) {
   return t.slice(0, maxChars);
 }
 
-// Pure: merge per-frame executeScript results into one read. A hit in any
-// frame wins; otherwise the most informative failure wins. Exported for tests.
+// Merge per-frame reads: conflicting hits are ambiguous, and a hit beats a miss.
 export function pickFrameResult(results) {
   if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: "no-frames" };
   if (results[0]?.frameId === 0 && results[0]?.result?.reason === "sign-in-required") return results[0].result;
-  for (const r of results) if (r?.result?.ok) return { ok: true, text: r.result.text, verified: !!r.result.verified, healed: !!r.result.healed };
+  const hits = results.flatMap((r) => r?.result?.ok ? [r.result] : []);
+  if (hits.length) {
+    const [first] = hits;
+    if (hits.some((hit) => hit.text !== first.text)) return { ok: false, reason: "anchor-ambiguous" };
+    return { ok: true, text: first.text, verified: !!first.verified, healed: !!first.healed };
+  }
   const other = results.map((r) => r?.result).find((x) => x && !x.ok && !["selector-not-found", "origin-changed"].includes(x.reason));
   if (other) return { ok: false, reason: other.reason || "read-failed" };
   return { ok: false, reason: "selector-not-found" };
