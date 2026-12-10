@@ -7,6 +7,7 @@ import { BUILD_ID } from "./lib/build.js";
 import { restoreTracker } from "./lib/restore.js";
 import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, matchesTab, trackedPage, refreshPage } from "./lib/autoread.js";
 import { learnPattern, readWithFallback } from "./lib/fallback.js";
+import { validatePattern } from "./lib/regexcheck.js";
 import { budgetAllows, worstCaseCost, TRACE_MODEL, MAX_TIER_BODY_BYTES } from "./lib/trace.js";
 
 let storeUpdateQueue = Promise.resolve();
@@ -538,22 +539,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false, reason: "origin-mismatch" });
             break;
           }
-          await updateTrackers((trackers) => {
+          const parsed = parseBalance(msg.picked.text);
+          const canReusePattern = await updateTrackers((trackers) => {
             const existing = trackers.find(t => t.id === pending.trackerId);
             if (!existing) return; // should not happen due to earlier check
             existing.selector = msg.picked.selector;
             existing.anchor = msg.picked.anchor || null;
             existing.pageUrl = trackedPage(msg.picked.url);
             delete existing.lastFailure;
+            if (existing.pattern && validatePattern(existing.pattern, msg.picked.text, parsed.value).accepted) return true;
+            delete existing.pattern;
+            delete existing.emberStatus;
+            return false;
           });
           let derivation = null;
-          const parsed = parseBalance(msg.picked.text);
           await recordReading(tracker.id, {
             value: parsed.value, unit: parsed.unit,
             raw: msg.picked.text, source: "retrain",
             verified: !!tracker.anchor, healed: false,
           });
-          if (!tracker.pattern) {
+          if (!canReusePattern) {
             derivation = await derivePattern(tracker.id, msg.picked.text);
           }
           await chrome.tabs.sendMessage(pending.tabId, {
