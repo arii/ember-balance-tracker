@@ -26,7 +26,7 @@ A tracker saves the number's visible label as an anchor. On every read the exten
 If a learned read fails (page changed, session expired), the extension asks you to
 refresh the page or re-teach it.
 
-**Refreshing.** Opening the popup on a tracked tab reads it (local only, no AI). Each row has a visible **Refresh** button (not in the More menu) when you are on its tab. After a failed read the row says "Out of date: last good read X ago, latest check failed", and a reading older than 5 minutes is labelled "may be out of date". When you switch to or load a tab whose tracked balance is due, the toolbar icon shows a "↻" badge and a tooltip; Chrome gives the extension no page access until you click the icon, so the badge only prompts: nothing is read in the background and there is no timer.
+**Refreshing.** Opening the popup on a tracked tab reads it (local only, no AI). Each row has a visible **Refresh** button (not in the More menu) when you are on its tab. After a failed read the row says "Out of date: last good read X ago.", and a reading older than 5 minutes is labelled "may be out of date". When you switch to or load a tab whose tracked balance is due, the toolbar icon shows a "↻" badge and a tooltip; Chrome gives the extension no page access until you click the icon, so the badge only prompts: nothing is read in the background and there is no timer.
 
 ## Trackers from older versions
 
@@ -52,7 +52,7 @@ API key. Every call is recorded with token usage and estimated cost in a local
 
 ## What is verified and what is not
 
-500 unit tests pass (npm test, build 2026-11-28-p, checked on main 5c98200). Real-Chrome e2e with the real toolbar passes on a replica of a billing page (swapped tiles heal, an inserted second Balance card is refused as stale). NOT verified: live Muse Ember calls from this repo's checked-in tests (they run against a local mock, demo/mock-meta.mjs; live calls were reported in development test reports on 2026-11-24 and 2026-11-26, but their exported usage trace is not checked in and has not been re-verified, so they are not reproducible from this repo); live provider sites (the cloud browser cannot load the extension), so a real Chrome session is the live check; two numbers with the same label cause a refusal by design.
+516 unit tests pass (`npm test`). Real-Chrome e2e with the real toolbar passes on a replica of a billing page (swapped tiles heal, an inserted second Balance card is refused as stale). NOT verified: live Muse Ember calls from this repo's checked-in tests (they run against a local mock, demo/mock-meta.mjs; live calls were reported in development test reports on 2026-11-24 and 2026-11-26, but their exported usage trace is not checked in and has not been re-verified, so they are not reproducible from this repo); live provider sites (the cloud browser cannot load the extension), so a real Chrome session is the live check; two numbers with the same label cause a refusal by design.
 
 ## Muse and other cross-origin frames
 

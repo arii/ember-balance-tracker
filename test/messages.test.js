@@ -26,6 +26,13 @@ test("selector-not-found", () => {
   );
 });
 
+test("origin-changed guides the user back to the tracked site", () => {
+  assert.equal(
+    describeReadFailure("origin-changed", "Balance"),
+    "This tab left the tracked site. Open the tracked page and try again.",
+  );
+});
+
 test("empty", () => {
   const result = describeReadFailure("empty", "Balance");
   assert.equal(

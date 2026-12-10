@@ -20,10 +20,12 @@ async function load() {
   const capForDisplay = validCap(settings?.maxSpendUsd) ? settings.maxSpendUsd : DEFAULT_MAX_SPEND_USD;
 
   const { emberTrace } = await chrome.storage.local.get("emberTrace");
-  const s = summarizeTrace(emberTrace || []);
-  document.querySelector("#trace-summary").textContent = s.calls
+  const s = summarizeTrace(emberTrace || [], { includeReservations: false });
+  const settled = s.calls
     ? `${s.calls} AI calls (${s.failedCalls} failed) · ${s.totalTokens} tokens · ${s.costUsd == null ? "cost unknown (usage missing)" : `≈ $${s.costUsd.toFixed(6)} of your $${capForDisplay} cap`}`
     : "No AI calls yet.";
+  const pending = s.pendingReservations ? ` · ${s.pendingReservations} pending against the cap (not settled spend)` : "";
+  document.querySelector("#trace-summary").textContent = settled + pending;
 }
 
 document.querySelector("#save").addEventListener("click", async () => {

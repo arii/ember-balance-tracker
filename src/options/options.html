@@ -17,8 +17,9 @@
 
     <h2>Optional Muse Ember AI fallback</h2>
     <p class="note">
-      Off by default. When a page changes and the saved spot can't be read, the extension can ask
-      Meta's Muse Ember model to find the balance in the page's visible text. Only page text is sent,
+      Off by default. On a manual read, if the tracked element is found but its text cannot be parsed
+      and you allow sending page text, the extension can ask Meta's Muse Ember model to find the
+      balance in the page's visible text. Only page text is sent,
       never cookies or credentials. Every call is logged with its token usage and estimated cost for
       the hackathon proof-of-usage trace.
     </p>

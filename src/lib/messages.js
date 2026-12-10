@@ -2,6 +2,7 @@ export function describeReadFailure(reason, label) {
   if (reason === "sign-in-required") return "Sign in required";
   if (reason === "permission-required") return "Site access is not approved. Use Refresh all to allow it.";
   if (reason === "page-load-failed") return "Could not load the tracked page.";
+  if (reason === "origin-changed") return "This tab left the tracked site. Open the tracked page and try again.";
   const displayLabel =
     typeof label === "string" && label.length > 0 ? label : "this balance";
 

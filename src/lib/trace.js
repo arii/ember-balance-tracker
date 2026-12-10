@@ -76,7 +76,7 @@ export function worstCaseCost({ maxTokens }) {
          (maxTokens / 1e6) * EMBER_PRICE_PER_MTOK_LONG.output;
 }
 
-export function summarizeTrace(entries) {
+export function summarizeTrace(entries, { includeReservations = true } = {}) {
   const total = {
     calls: 0, failedCalls: 0, pendingReservations: 0,
     promptTokens: 0, completionTokens: 0, totalTokens: 0,
@@ -87,12 +87,16 @@ export function summarizeTrace(entries) {
       // Bounded reservation: charge at worst case, not flagged unknown -
       // but a reservation with an invalid amount is unknown, fail closed.
       total.pendingReservations++;
+      if (!includeReservations) continue;
       if (Number.isFinite(e.reservedUsd) && e.reservedUsd >= 0) total.costUsd += e.reservedUsd;
       else total.usageIncomplete = true;
       continue;
     }
     total.calls++;
     if (!e.ok) total.failedCalls++;
+    // A rejected credential never reaches inference. Keep the failed call in
+    // the trace, but don't charge its reservation or invent token usage.
+    if (e.ok === false && e.status === 401 && e.error === "http-401" && e.usageKnown !== true) continue;
     // Fail closed on malformed or legacy entries: anything that is not an
     // explicit usageKnown===true with a finite non-negative cost is unknown,
     // never silently free. This covers pre-usageKnown legacy rows too.
