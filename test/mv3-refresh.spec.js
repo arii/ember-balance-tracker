@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const alarmName = "ebt-background-refresh";
 
 test("real MV3 refresh uses the browser session, reports failures, and closes its tab", async () => {
+  test.setTimeout(45_000);
   const artifacts = join(root, "test", "artifacts");
   await mkdir(artifacts, { recursive: true });
   const dir = await mkdtemp(join(artifacts, "refresh-"));
@@ -20,6 +21,8 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
   let renderBalance = true;
   let redesigned = false;
   let showFrames = false;
+  let showMixedBalance = false;
+  let showSelectedBalance = true;
   let requestCount = 0;
   let unauthorizedRequests = 0;
   const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
@@ -38,7 +41,9 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
       res.end('<h1>Credit dashboard</h1><p>Credits left</p><script>' +
         'if (localStorage.getItem("ready") === "yes") setTimeout(() => {' +
         (renderBalance ? 'document.body.insertAdjacentHTML("beforeend", ' +
-          JSON.stringify('<strong id="credits">$' + amount + (redesigned ? ' remaining (previously 50)' : '') + '</strong>') + ');' : '') +
+          JSON.stringify(showMixedBalance
+            ? (showSelectedBalance ? '<strong id="credits">USD ' + amount + '</strong>' : '') + '<strong id="included">1,200 credits</strong>'
+            : '<strong id="credits">$' + amount + (redesigned ? ' remaining (previously 50)' : '') + '</strong>') + ');' : '') +
         '}, 350);</script>' +
         (showFrames && req.url === "/billing" ? '<iframe src="/other-balance"></iframe>' : ''));
     } else if (req.url === "/login") {
@@ -177,6 +182,30 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     expect((await trackers())[0].history).toEqual(retrained.history);
     expect((await trackers())[0].lastFailure.reason).toBe("anchor-ambiguous");
     await framedProvider.close();
+
+    showFrames = false;
+    showMixedBalance = true;
+    balance = 44.99;
+    const mixedProvider = await context.newPage();
+    await mixedProvider.goto(origin + "/billing");
+    const mixedTabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/billing")).id);
+    expect(await message({ type: "ebt:arm-training", tabId: mixedTabId, label: trained.label, trackerId: trained.id })).toMatchObject({ ok: true });
+    await mixedProvider.locator("#credits").click();
+    await expect.poll(async () => (await trackers())[0].history.at(-1)?.value).toBe(44.99);
+    await mixedProvider.close();
+
+    balance = 41.25;
+    await popup.locator("#refresh-all").click();
+    await expect.poll(async () => (await trackers())[0].history.at(-1)?.value).toBe(41.25);
+    expect((await trackers())[0].history.at(-1)).toMatchObject({ value: 41.25, source: "dom" });
+    expect(await openTabs()).toEqual(baselineTabs);
+    await popup.screenshot({ path: join(root, "test", "artifacts", "mv3-mixed-balance.png") });
+    const mixedHistory = (await trackers())[0].history;
+    showSelectedBalance = false;
+    await popup.locator("#refresh-all").click();
+    await expect.poll(async () => (await trackers())[0].lastFailure?.reason, { timeout: 12_000 }).toBe("anchor-mismatch");
+    expect((await trackers())[0].history).toEqual(mixedHistory);
+    await expect.poll(openTabs).toEqual(baselineTabs);
     expect(errors).toEqual([]);
   } finally {
     await context?.close();
