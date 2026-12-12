@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ember Balance Tracker — Web Dashboard</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="dashboard.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Ember Balance Tracker</h1>
+        <p class="subtitle">Web-first tracker dashboard (same-origin fixture harness)</p>
+      </div>
+      <div class="header-actions">
+        <button id="export-btn" class="secondary" type="button">Export JSON</button>
+        <button id="reset-btn" class="secondary" type="button">Reset demo</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel" aria-label="Tracker dashboard">
+        <h2>Teach a new balance</h2>
+        <div class="teach-box">
+          <input id="label" type="text" maxlength="60" placeholder="Tracker name (optional)" aria-label="Tracker name" />
+          <button id="teach-btn" type="button">Teach from page</button>
+        </div>
+
+        <div class="footer-row">
+          <button id="undo-btn" class="secondary" type="button" hidden>Undo delete</button>
+          <div id="status" role="status" aria-live="polite"></div>
+        </div>
+
+        <h2>Tracked balances</h2>
+        <p id="empty" class="hint" hidden>Nothing tracked yet. Click "Teach from page" to pick a balance.</p>
+        <ul id="tracker-list"></ul>
+
+        <details id="export-panel" hidden>
+          <summary>Exported JSON</summary>
+          <pre id="export-preview"></pre>
+        </details>
+      </section>
+
+      <section class="panel" aria-label="Billing fixture preview">
+        <div class="fixture-bar">
+          <label for="fixture-select"><strong>Billing fixture:</strong></label>
+          <select id="fixture-select"></select>
+          <span id="fixture-url" class="fixture-url"></span>
+        </div>
+        <iframe id="fixture-frame" title="Same-origin billing fixture"></iframe>
+      </section>
+    </main>
+
+    <script type="module" src="dashboard.js"></script>
+  </body>
+</html>
