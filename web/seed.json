@@ -1,0 +1,46 @@
+[
+  {
+    "id": "seed-acme-balance",
+    "label": "Acme available balance",
+    "selector": "#balance",
+    "anchor": "available balance",
+    "anchorUnit": "$",
+    "urlPattern": "/index.html",
+    "pageUrl": "/index.html",
+    "createdAt": "2026-12-01T12:00:00.000Z",
+    "history": [
+      {
+        "ts": "2026-12-01T12:00:00.000Z",
+        "value": 100.05,
+        "unit": "$",
+        "kind": "currency",
+        "raw": "$100.05",
+        "source": "seed",
+        "verified": true,
+        "healed": false
+      }
+    ]
+  },
+  {
+    "id": "seed-acme-credits",
+    "label": "Acme monthly credits",
+    "selector": "div[data-testid=\"monthly-credits\"]",
+    "anchor": "credits this month",
+    "anchorUnit": "credit",
+    "urlPattern": "/index.html",
+    "pageUrl": "/index.html",
+    "createdAt": "2026-12-01T12:00:00.000Z",
+    "history": [
+      {
+        "ts": "2026-12-01T12:00:00.000Z",
+        "value": 2000,
+        "unit": "credits",
+        "kind": "unit",
+        "raw": "2,000 credits",
+        "source": "seed",
+        "verified": true,
+        "healed": false
+      }
+    ]
+  }
+]
