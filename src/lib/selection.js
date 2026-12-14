@@ -5,6 +5,9 @@
 // priority lists live here or anywhere else in the code - all of them arrive
 // inside the selection object, which the user attests when saving settings.
 export const DEFAULT_SELECTION_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+// Grants expiring within this window are flagged expiring-soon so the user
+// can spot them without any fixed consumption order.
+export const GRANT_EXPIRY_SOON_MS = 7 * 24 * 3600 * 1000;
 
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
@@ -51,4 +54,47 @@ export function validateSelection(raw, now = Date.now()) {
       maxAgeMs: age,
     },
   };
+}
+
+// Read-only credit grants attested by the user (options page). A grant is a
+// manual record of usable credit: label, remaining amount in its NATIVE unit,
+// optional expiry, and when it was attested. Missing from the TwT side there
+// is no live balance endpoint the extension can reach, so grants are explicit
+// user attestations, never inferred: unknown expiry stays unknown, and stale
+// grants are shown as stale rather than silently dropped or assumed live.
+export function validateGrants(raw, now = Date.now()) {
+  if (raw == null) return { ok: true, grants: [] };
+  if (!Array.isArray(raw)) return { ok: false, reason: "grants-invalid" };
+  const grants = [];
+  for (const [i, g] of raw.entries()) {
+    if (!isRecord(g)) return { ok: false, reason: "grants-invalid" };
+    if (!isNonEmptyString(g.label)) return { ok: false, reason: "grants-invalid" };
+    if (typeof g.amount !== "number" || !Number.isFinite(g.amount) || g.amount < 0) return { ok: false, reason: "grants-invalid" };
+    if (!isNonEmptyString(g.unit)) return { ok: false, reason: "grants-invalid" };
+    if (g.expiresAt !== null && g.expiresAt !== undefined) {
+      if (typeof g.expiresAt !== "number" || !Number.isFinite(g.expiresAt) || g.expiresAt <= 0) return { ok: false, reason: "grants-invalid" };
+    }
+    if (typeof g.retrievedAt !== "number" || !Number.isFinite(g.retrievedAt) || g.retrievedAt <= 0) return { ok: false, reason: "grants-invalid" };
+    grants.push({
+      id: typeof g.id === "string" && g.id ? g.id : `grant-${i}`,
+      label: g.label.trim(),
+      amount: g.amount,
+      unit: g.unit.trim(),
+      expiresAt: g.expiresAt ?? null,
+      retrievedAt: g.retrievedAt,
+      source: "manual",
+    });
+  }
+  return { ok: true, grants };
+}
+
+// Distinct display states: empty (no grants attested), active, expiring-soon,
+// expired, expiry-unknown (no expiry was ever given - never inferred), and
+// stale (attested longer ago than maxAgeMs, regardless of expiry).
+export function grantStatus(grant, now = Date.now(), maxAgeMs = DEFAULT_SELECTION_MAX_AGE_MS) {
+  if (!grant || typeof grant.retrievedAt !== "number" || now - grant.retrievedAt > maxAgeMs) return "stale";
+  if (typeof grant.expiresAt !== "number") return "expiry-unknown";
+  if (grant.expiresAt <= now) return "expired";
+  if (grant.expiresAt - now < GRANT_EXPIRY_SOON_MS) return "expiring-soon";
+  return "active";
 }
