@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const extensionDir = path.resolve(process.env.EBT_EXTENSION_DIR || root);
 const artifacts = path.join(root, "test", "artifacts");
 await mkdir(artifacts, { recursive: true });
 
@@ -42,7 +43,7 @@ const browser = await puppeteer.launch({
   // puppeteer's --disable-extensions default, so drop that default instead.
   ignoreDefaultArgs: ["--disable-extensions"],
   args: [
-    `--load-extension=${root}`,
+    `--load-extension=${extensionDir}`,
     "--enable-unsafe-extension-debugging",
     "--no-sandbox",
   ],
@@ -66,7 +67,7 @@ try {
   await page.setViewport({ width: 900, height: 650 });
   await page.goto("http://127.0.0.1:8797/", { waitUntil: "load" });
   await page.evaluate(() => { window.__ebtSelectorUrl = "/ext/src/lib/selector.js"; });
-  await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
+  await page.addScriptTag({ path: path.join(extensionDir, "src", "content", "content.js") });
   await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
 
   await page.evaluate(() => {
@@ -102,13 +103,13 @@ try {
 
   // 5. Fixtures: redesign is honest about a stale selector; ambiguity stays scoped to the taught element.
   await page.goto("http://127.0.0.1:8797/redesigned.html", { waitUntil: "load" });
-  await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
+  await page.addScriptTag({ path: path.join(extensionDir, "src", "content", "content.js") });
   await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
   const redesigned = await page.evaluate(() => window.__ebt.readAt("#balance"));
   check("redesign reports cannot-find/re-teach state", redesigned?.ok === false && redesigned.reason === "selector-not-found");
 
   await page.goto("http://127.0.0.1:8797/ambiguous.html", { waitUntil: "load" });
-  await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
+  await page.addScriptTag({ path: path.join(extensionDir, "src", "content", "content.js") });
   await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
   const ambiguous = await page.evaluate(() => window.__ebt.readAt("#labeled-balance"));
   check("ambiguous page reads only the user-labeled element", ambiguous?.ok === true && ambiguous.text === "$100.05", JSON.stringify(ambiguous));
@@ -140,6 +141,30 @@ try {
   // Note: the full executeScript read path needs the activeTab grant, which
   // only a real user gesture (clicking the toolbar action) provides; it is
   // covered manually per SPEC.md, not in automation.
+
+  // 7. The separate web dashboard teaches and reads a same-origin fixture.
+  const demo = await browser.newPage();
+  await demo.goto(new URL("/web/", DEMO_URL).href);
+  await demo.waitForSelector("#fixture-frame[src]");
+  const fixture = await (await demo.$("#fixture-frame")).contentFrame();
+  await fixture.waitForSelector("#balance");
+  await demo.type("#label", "Synthetic web balance");
+  await demo.click("#teach-btn");
+  await demo.waitForFunction(() => document.querySelector("#teach-btn").disabled);
+  await fixture.waitForFunction(() => Boolean(window.__ebt));
+  await fixture.click("#balance");
+  await demo.waitForFunction(() => document.querySelector("#status").textContent.includes('Now tracking "Synthetic web balance"'));
+  const row = await demo.waitForFunction(() =>
+    Array.from(document.querySelectorAll("#tracker-list > li")).find((item) =>
+      item.textContent.includes("Synthetic web balance"))
+  );
+  await (await row.asElement().$(".read-now-btn")).click();
+  await demo.waitForFunction(() => document.querySelector("#status").textContent.includes('Read "Synthetic web balance"'));
+  await demo.waitForFunction(() =>
+    Array.from(document.querySelectorAll("#tracker-list > li")).some((item) =>
+      item.textContent.includes("Synthetic web balance") && item.querySelector(".t-value")?.textContent === "$100.05")
+  );
+  check("web dashboard teaches and reads the synthetic fixture", true);
 
   console.log(failures === 0 ? "ALL E2E CHECKS PASSED" : `${failures} E2E CHECK(S) FAILED`);
 } finally {

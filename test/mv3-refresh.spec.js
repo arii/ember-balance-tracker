@@ -1,23 +1,26 @@
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, expect, test } from "@playwright/test";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const extensionDir = resolve(process.env.EBT_EXTENSION_DIR || root);
 const alarmName = "ebt-background-refresh";
 
 test("real MV3 popup separates expired and exhausted credits from uncertain readings", async () => {
   const context = await chromium.launchPersistentContext("", {
     channel: "chromium",
-    args: ["--load-extension=" + root, "--disable-extensions-except=" + root],
+    args: ["--load-extension=" + extensionDir, "--disable-extensions-except=" + extensionDir],
   });
   try {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
     const popup = await context.newPage();
     await popup.clock.setFixedTime(new Date("2026-01-12T23:59:59.999Z"));
     await popup.goto(new URL("/src/popup/popup.html", worker.url()).href);
+    await expect(popup.locator("#ember-line")).toContainText("Ember AI: off");
+    await expect(popup.locator("#tracker-list > li")).toHaveCount(0);
     await worker.evaluate(async () => {
       const tracker = (label, value, extra = {}) => ({
         id: label, label, pageUrl: "https://example.test/", capabilities: ["images"],
@@ -115,8 +118,8 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     const origin = "https://localhost:" + port;
     const unapproved = "https://127.0.0.1:" + port;
     const unpacked = join(dir, "extension");
-    await cp(join(root, "src"), join(unpacked, "src"), { recursive: true });
-    const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
+    await cp(join(extensionDir, "src"), join(unpacked, "src"), { recursive: true });
+    const manifest = JSON.parse(await readFile(join(extensionDir, "manifest.json"), "utf8"));
     expect(manifest.host_permissions).toEqual([]);
     // Headless Chromium cannot accept the browser's native confirmation dialog.
     // Give the fixture origin a real browser host grant; no extension API is replaced.
@@ -193,6 +196,7 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     renderBalance = false;
     await popup.locator("#refresh-all").click();
     await expect(popup.locator("#refresh-report")).toContainText("number not found", { timeout: 12_000 });
+    await expect(popup.locator(".t-meta")).toContainText("Out of date");
     expect((await trackers())[0].history).toEqual(lastGood);
     expect((await trackers())[0].lastFailure.reason).toBe("selector-not-found");
     expect(await openTabs()).toEqual(baselineTabs);
