@@ -57,10 +57,24 @@ export function toolsForTask(trackers, task, now = Date.now()) {
     const last = t.history?.[t.history.length - 1];
     const v = readingView(t);
     if (!last || !v) { skipped.push({ label: t.label, why: "never read" }); continue; }
+    // A hand-entered date means the whole UTC calendar day: the tracker stays
+    // eligible through 23:59:59Z of that day. Eligibility compares now against
+    // that boundary directly, and only then is the remainder rounded up for
+    // display — so a tracker expiring Jan 12 is gone at midnight, never
+    // offered on Jan 13 with "0 days", and offered trackers always show >= 1.
     let daysLeft = null;
     if (t.expires) {
-      daysLeft = Math.ceil((Date.parse(`${t.expires}T23:59:59Z`) - now) / DAY);
-      if (daysLeft < 0) { skipped.push({ label: t.label, why: `expired ${t.expires}` }); continue; }
+      const endsAt = Date.parse(`${t.expires}T23:59:59Z`);
+      if (!Number.isFinite(endsAt) || now > endsAt) { skipped.push({ label: t.label, why: `expired ${t.expires}` }); continue; }
+      daysLeft = Math.max(1, Math.ceil((endsAt - now) / DAY));
+    }
+    // A confirmed zero balance is unavailable, not an offer. Stale readings
+    // stay offered with their "last read failed" flag: a failed re-read is
+    // stale evidence, visibly distinct from a confirmed empty balance, and an
+    // unread tracker stays "never read".
+    if (typeof v.remaining === "number" && v.remaining <= 0 && !isStale(t)) {
+      skipped.push({ label: t.label, why: "balance exhausted" });
+      continue;
     }
     items.push({ label: t.label, remaining: v.remaining, unit: v.unit || "units", expires: t.expires || null, daysLeft, readFailedSince: isStale(t) });
   }

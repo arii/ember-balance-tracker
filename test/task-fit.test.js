@@ -53,3 +53,49 @@ test("tags that would be silently dropped are reported", () => {
   assert.match(tagProblem("a,b,c,d,e,f,g,h,i"), /up to 8/);
   assert.equal(tagProblem("Images, images"), null); // a duplicate is not a loss
 });
+
+test("expiry eligibility uses the boundary, not the rounded display", () => {
+  const t = (label, expires) => mk(label, 5, "credits", ["x"], expires);
+  const at = (iso) => Date.parse(iso);
+  // Last second of Jan 12 UTC: still eligible, shown as 1 day.
+  let r = toolsForTask([t("Edge", "2026-01-12")], "x", at("2026-01-12T23:59:59Z"));
+  assert.deepEqual(r.items.map((i) => i.label), ["Edge"]);
+  assert.equal(r.items[0].daysLeft, 1);
+  // First second of Jan 13 UTC: expired, not offered with daysLeft 0.
+  r = toolsForTask([t("Edge", "2026-01-12")], "x", at("2026-01-13T00:00:00Z"));
+  assert.deepEqual(r.items, []);
+  assert.deepEqual(r.skipped, [{ label: "Edge", why: "expired 2026-01-12" }]);
+  // Halfway through the next day: still expired, never offered.
+  r = toolsForTask([t("Edge", "2026-01-12")], "x", at("2026-01-13T12:00:00Z"));
+  assert.deepEqual(r.items, []);
+  assert.deepEqual(r.skipped, [{ label: "Edge", why: "expired 2026-01-12" }]);
+  // An offered tracker never shows 0 days.
+  r = toolsForTask([t("Edge", "2026-01-12")], "x", NOW);
+  assert.ok(r.items[0].daysLeft >= 1);
+});
+
+test("confirmed exhausted balances are unavailable, not suggested", () => {
+  const r = toolsForTask([
+    mk("Empty", 0, "credits", ["x"]),
+    mk("Full", 3, "credits", ["x"]),
+    mk("UsedUp", 20, "credits", ["x"], null, {}),
+  ], "x", NOW);
+  assert.deepEqual(r.items.map((i) => i.label), ["Full", "UsedUp"]);
+  assert.deepEqual(r.skipped, [{ label: "Empty", why: "balance exhausted" }]);
+  // used-of-total fully consumed is exhausted too.
+  const spent = { label: "Spent", capabilities: ["x"], history: [{ value: 20, total: 20, unit: "credits", kind: "used-of-total", ts: new Date(NOW).toISOString() }] };
+  const r2 = toolsForTask([spent], "x", NOW);
+  assert.deepEqual(r2.items, []);
+  assert.deepEqual(r2.skipped, [{ label: "Spent", why: "balance exhausted" }]);
+});
+
+test("stale and unknown balances stay distinct from confirmed expiry and exhaustion", () => {
+  const staleZero = mk("StaleZero", 0, "credits", ["x"], null, { lastFailure: { ts: new Date(NOW + 1000).toISOString(), reason: "r" } });
+  const r = toolsForTask([staleZero], "x", NOW);
+  assert.deepEqual(r.items.map((i) => i.label), ["StaleZero"], "stale zero stays offered, flagged");
+  assert.deepEqual(r.skipped, []);
+  const rows = fitRows(r, "x");
+  assert.match(rows[0].detail, /last read failed/);
+  const unread = toolsForTask([{ label: "New", capabilities: ["x"], history: [] }], "x", NOW);
+  assert.deepEqual(unread.skipped, [{ label: "New", why: "never read" }]);
+});
