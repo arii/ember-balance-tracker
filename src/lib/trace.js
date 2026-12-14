@@ -40,8 +40,8 @@ export function makeTraceEntry({ trackerId, label, usage, model, pricing, ok = t
     usageKnown,
     promptTokens,
     completionTokens,
-    totalTokens: usage?.total_tokens ?? (usageKnown ? promptTokens + completionTokens : null),
-    reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? null,
+    totalTokens: validTokens(usage?.total_tokens) ?? (usageKnown ? promptTokens + completionTokens : null),
+    reasoningTokens: validTokens(usage?.completion_tokens_details?.reasoning_tokens),
     costUsd: usageKnown ? estimateCost({ promptTokens, completionTokens, pricing }) : null,
   };
 }

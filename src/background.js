@@ -10,6 +10,7 @@ import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { validatePattern } from "./lib/regexcheck.js";
 import { budgetAllows, worstCaseCost, MAX_BODY_BYTES } from "./lib/trace.js";
 import { validateSelection } from "./lib/selection.js";
+import { trustedLocalStorage } from "./lib/storage-access.js";
 
 let storeUpdateQueue = Promise.resolve();
 function enqueueStoreUpdate(fn) {
@@ -28,11 +29,12 @@ async function updateTrackers(mutate) {
 }
 
 const TRACKERS_KEY = "trackers"; // [{id,label,urlPattern,selector,createdAt,history:[{ts,value,unit,raw,source}]}]
-const SETTINGS_KEY = "settings"; // {emberEnabled, allowPageText, apiKey, maxSpendUsd, selection}
+const SETTINGS_KEY = "settings";
 const DEFAULT_MAX_SPEND_USD = 2; // hard cap approved by the user; editable on the options page
 const TRACE_KEY = "emberTrace"; // [traceEntry]
 
 async function getStore(key, fallback) {
+  if (!await trustedLocalStorage) throw new Error("trusted-storage-unavailable");
   const o = await chrome.storage.local.get(key);
   return o[key] ?? fallback;
 }
@@ -534,6 +536,11 @@ chrome.alarms?.onAlarm?.addListener((a) => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
+    if (chrome.runtime.id && !sender?.url?.startsWith(chrome.runtime.getURL("/")) &&
+        !["ebt:picked", "ebt:pick-cancelled"].includes(msg?.type)) {
+      sendResponse({ ok: false, reason: "untrusted-sender" });
+      return;
+    }
     switch (msg?.type) {
       case "ebt:list":
         sendResponse({ ok: true, trackers: await getStore(TRACKERS_KEY, []) });

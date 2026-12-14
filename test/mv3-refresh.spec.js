@@ -73,10 +73,28 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
   let requestCount = 0;
   let unauthorizedRequests = 0;
   let rejectedCalls = 0;
+  let unexpectedApiCalls = 0;
+  let apiMode = "reject";
+  const syntheticKey = "fixture-only-credential";
+  const apiRequests = [];
   const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
     res.setHeader("content-type", "text/html");
     if (req.url === "/chat/completions" && req.method === "POST") {
-      rejectedCalls++;
+      apiRequests.push({ authorized: req.headers.authorization === `Bearer ${syntheticKey}`, cookiesSent: !!req.headers.cookie });
+      if (apiMode === "reject") {
+        rejectedCalls++;
+        res.writeHead(401).end();
+      } else if (apiMode === "redirect") {
+        res.writeHead(307, { location: "/unexpected/chat/completions" }).end();
+      } else {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          choices: [{ message: { content: "$72.50" } }],
+          usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: syntheticKey,
+            completion_tokens_details: { reasoning_tokens: syntheticKey } },
+        }));
+      }
+    } else if (req.url === "/unexpected/chat/completions") {
+      unexpectedApiCalls++;
       res.writeHead(401).end();
     } else if (req.url === "/paid") {
       res.end('<strong id="credits">Balance unavailable</strong>');
@@ -131,6 +149,8 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
       args: ["--ignore-certificate-errors", "--load-extension=" + unpacked, "--disable-extensions-except=" + unpacked],
     });
     const errors = [];
+    let credentialInLogs = false;
+    context.on("console", (msg) => { credentialInLogs ||= msg.text().includes(syntheticKey); });
     context.on("weberror", event => errors.push(event.error().message));
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
     const popup = await context.newPage();
@@ -268,28 +288,79 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     await paidPage.goto(origin + "/paid");
     const paidTabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/paid")).id);
     const paid = await message({ type: "ebt:add-tracker", label: "Paid fallback fixture", selector: "#credits", url: paidPage.url() });
-    await worker.evaluate(apiBase => chrome.storage.local.set({
-      settings: {
-        apiKey: "fixture-rejected", emberEnabled: true, allowPageText: true,
-        selection: {
-          model: "test-model-a", apiBase,
-          pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
-          maxInputTokens: 500_000,
-          eligibility: { freeAvailable: false, paidAvailable: true },
-          retrievedAt: Date.now(),
-        },
+    const options = await context.newPage();
+    await options.goto(new URL("/src/options/options.html", worker.url()).href);
+    await expect(options.locator("#credential-note")).toHaveText("No key saved.");
+    await options.locator("#enabled").check();
+    await options.locator("#allowPageText").check();
+    await options.locator("#model").fill("test-model-a");
+    await options.locator("#promptPer1m").fill("0.4");
+    await options.locator("#completionPer1m").fill("2");
+    await options.locator("#maxInputTokens").fill("500000");
+    await options.locator("#paidAvailable").check();
+    await options.locator("#apiKey").fill(syntheticKey);
+    await options.locator("#apiBase").fill(origin.replace("https:", "http:"));
+    await options.locator("#save").click();
+    await expect(options.locator("#saved")).toContainText("Enter a valid HTTPS API base");
+    expect(await worker.evaluate(async () => !!(await chrome.storage.local.get("settings")).settings?.apiKey)).toBe(false);
+    await options.locator("#apiBase").fill(origin + "/");
+    await options.locator("#save").click();
+    await expect(options.locator("#credential-note")).toHaveText(`A key is saved for ${origin}.`);
+    await expect(options.locator("#apiKey")).toHaveValue("");
+    await options.locator("#apiBase").fill(origin + "/unexpected");
+    await options.locator("#save").click();
+    await expect(options.locator("#saved")).toContainText("Changing destinations requires a different key");
+
+    const [contentAccess] = await worker.evaluate(async (tabId) => chrome.scripting.executeScript({
+      target: { tabId },
+      func: async () => {
+        let readable = false;
+        try { await chrome.storage.local.get("settings"); readable = true; } catch {}
+        const response = await chrome.runtime.sendMessage({ type: "ebt:trace" });
+        return { readable, reason: response.reason };
       },
-    }), origin);
+    }), paidTabId);
+    expect(contentAccess.result).toEqual({ readable: false, reason: "untrusted-sender" });
+
+    const readPaid = () => message({ type: "ebt:read-tracker", id: paid.tracker.id, tabId: paidTabId });
+    const changeStoredDestination = apiBase => worker.evaluate(async (apiBase) => {
+      const { settings } = await chrome.storage.local.get("settings");
+      settings.selection.apiBase = apiBase;
+      await chrome.storage.local.set({ settings });
+    }, apiBase);
+    await changeStoredDestination(origin + "/unexpected");
+    expect(await readPaid()).toMatchObject({ ok: false, reason: "credential-destination-mismatch" });
+    expect(apiRequests).toHaveLength(0);
+    expect(unexpectedApiCalls).toBe(0);
+    await changeStoredDestination(origin);
     const results = [];
     for (let i = 0; i < 8; i++) {
-      results.push((await message({ type: "ebt:read-tracker", id: paid.tracker.id, tabId: paidTabId })).reason);
+      results.push((await readPaid()).reason);
     }
     expect(results).toEqual(Array(8).fill("http-401"));
     expect(rejectedCalls).toBe(8);
-    const options = await context.newPage();
-    await options.goto(new URL("/src/options/options.html", worker.url()).href);
+    await options.reload();
     await expect(options.locator("#trace-summary")).toHaveText("8 AI calls (8 failed) · 0 tokens · ≈ $0.000000 of your $2 cap");
     await options.screenshot({ path: join(artifacts, "mv3-budget-401.png") });
+    apiMode = "success";
+    expect(await readPaid()).toMatchObject({ ok: true, source: "ember", parsed: { value: 72.5 } });
+    apiMode = "redirect";
+    expect(await readPaid()).toMatchObject({ ok: false, reason: "network-error" });
+    expect(unexpectedApiCalls).toBe(0);
+    expect(apiRequests).toEqual(Array(10).fill({ authorized: true, cookiesSent: false }));
+
+    const download = options.waitForEvent("download");
+    await options.locator("#export").click();
+    const trace = await readFile(await (await download).path(), "utf8");
+    expect(trace.includes(syntheticKey)).toBe(false);
+    expect(JSON.parse(trace).find((entry) => entry.ok)).toMatchObject({ totalTokens: 16, reasoningTokens: null });
+    expect(credentialInLogs).toBe(false);
+    await options.locator("#remove-key").click();
+    await expect(options.locator("#saved")).toHaveText("Key removed. AI is off.");
+    expect(await worker.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get("settings");
+      return { hasKey: "apiKey" in settings, hasBinding: "credentialBase" in settings, enabled: settings.emberEnabled };
+    })).toEqual({ hasKey: false, hasBinding: false, enabled: false });
 
     const parent = await context.newPage();
     await parent.goto(origin + "/frame-parent");

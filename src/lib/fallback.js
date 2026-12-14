@@ -3,6 +3,7 @@ import { deriveRegexWithEmber, findBalanceWithEmber } from "../ember/client.js";
 import { extractWithPattern, validatePattern } from "./regexcheck.js";
 import { parseBalance } from "./parse.js";
 import { validateSelection } from "./selection.js";
+import { boundApiBase } from "./api-destination.js";
 
 // The validated selection is built once per operation from settings and
 // threaded through the call, the pre-send gate and settlement. Anything
@@ -19,6 +20,7 @@ export async function learnPattern({ settings, selection, label, trainingText, c
   const expected = parseBalance(trainingText);
   const ai = await call({
     apiKey: settings.apiKey,
+    credentialBase: settings.credentialBase,
     selection: built.selection,
     label,
     sampleText: trainingText,
@@ -42,8 +44,11 @@ export async function readWithFallback({ text, pageText, getPageText, pattern, s
   }
   const built = selection ? validateSelection(selection) : selectionFrom(settings);
   if (!built.ok) return { ok: false, reason: built.reason };
+  if (!boundApiBase(built.selection.apiBase, settings.credentialBase)) {
+    return { ok: false, reason: "credential-destination-mismatch" };
+  }
   const sample = typeof getPageText === "function" ? await getPageText() : pageText;
-  const ai = await call({ apiKey: settings.apiKey, selection: built.selection, label, pageText: sample, preSend });
+  const ai = await call({ apiKey: settings.apiKey, credentialBase: settings.credentialBase, selection: built.selection, label, pageText: sample, preSend });
   if (!ai.ok) return ai;
   const fallback = parseBalance(ai.text);
   return fallback.ok

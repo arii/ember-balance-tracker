@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { deriveRegexWithEmber, findBalanceWithEmber } from "../src/ember/client.js";
 import { worstCaseCost, summarizeTrace, MAX_BODY_BYTES } from "../src/lib/trace.js";
 import { validateSelection } from "../src/lib/selection.js";
+import { normalizeApiBase } from "../src/lib/api-destination.js";
 import { validatePattern } from "../src/lib/regexcheck.js";
 import { parseBalance } from "../src/lib/parse.js";
 
@@ -73,6 +74,10 @@ const SELECTION_RAW = {
   retrievedAt: Date.now(),
 };
 const SELECTION_CHECK = validateSelection(SELECTION_RAW);
+if (!normalizeApiBase(SELECTION_RAW.apiBase)) {
+  console.error("EMBER_TEST_API_BASE must be an HTTPS API base without credentials, query or fragment.");
+  process.exit(2);
+}
 if (!SELECTION_CHECK.ok) { console.error(`test selection invalid: ${SELECTION_CHECK.reason}; refusing to run`); process.exit(2); }
 const SELECTION = SELECTION_CHECK.selection;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

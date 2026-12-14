@@ -1,4 +1,6 @@
 import { summarizeTrace } from "../lib/trace.js";
+import { normalizeApiBase } from "../lib/api-destination.js";
+import { trustedLocalStorage } from "../lib/storage-access.js";
 
 const SETTINGS_KEY = "settings";
 // Display-only default, matching background.js DEFAULT_MAX_SPEND_USD.
@@ -7,12 +9,19 @@ const DEFAULT_MAX_SPEND_USD = 2;
 const validCap = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 
 async function load() {
+  if (!await trustedLocalStorage) {
+    document.querySelector("#saved").textContent = "Trusted storage is unavailable. AI settings cannot be read or saved.";
+    return;
+  }
   const { settings } = await chrome.storage.local.get(SETTINGS_KEY);
   document.querySelector("#enabled").checked = !!settings?.emberEnabled;
   document.querySelector("#allowPageText").checked = !!settings?.allowPageText;
   document.querySelector("#model").value = settings?.selection?.model || "";
   document.querySelector("#apiBase").value = settings?.selection?.apiBase || "";
-  document.querySelector("#apiKey").value = settings?.apiKey || "";
+  document.querySelector("#apiKey").value = "";
+  document.querySelector("#credential-note").textContent = settings?.apiKey && !settings.credentialBase
+    ? "Legacy key needs to be re-entered for a verified destination."
+    : settings?.apiKey ? `A key is saved for ${settings.credentialBase}.` : "No key saved.";
   const pricing = settings?.selection?.pricing || {};
   document.querySelector("#promptPer1m").value = Number.isFinite(pricing.promptPer1m) ? String(pricing.promptPer1m) : "";
   document.querySelector("#completionPer1m").value = Number.isFinite(pricing.completionPer1m) ? String(pricing.completionPer1m) : "";
@@ -43,7 +52,21 @@ async function load() {
 }
 
 document.querySelector("#save").addEventListener("click", async () => {
+  if (!await trustedLocalStorage) return;
   const { settings: prior = {} } = await chrome.storage.local.get(SETTINGS_KEY);
+  const status = document.querySelector("#saved");
+  const baseInput = document.querySelector("#apiBase").value.trim();
+  const apiBase = normalizeApiBase(baseInput);
+  const newKey = document.querySelector("#apiKey").value.trim();
+  if ((baseInput || newKey) && !apiBase) {
+    status.textContent = "Enter a valid HTTPS API base without credentials, query or fragment. Nothing was saved.";
+    return;
+  }
+  if (prior.apiKey && prior.credentialBase && prior.credentialBase !== apiBase &&
+      (!newKey || newKey === prior.apiKey)) {
+    status.textContent = "Changing destinations requires a different key for that API. Nothing was saved.";
+    return;
+  }
   const rawCap = document.querySelector("#maxSpend").value.trim();
   const capNum = Number(rawCap);
   const capValid = rawCap !== "" && validCap(capNum);
@@ -59,10 +82,11 @@ document.querySelector("#save").addEventListener("click", async () => {
   const settings = {
     emberEnabled: document.querySelector("#enabled").checked,
     allowPageText: document.querySelector("#allowPageText").checked,
-    apiKey: document.querySelector("#apiKey").value.trim(),
+    apiKey: newKey || prior.apiKey || "",
+    credentialBase: newKey ? apiBase : prior.credentialBase || null,
     selection: {
       model: document.querySelector("#model").value.trim(),
-      apiBase: document.querySelector("#apiBase").value.trim(),
+      apiBase: apiBase || "",
       pricing: {
         promptPer1m: promptRate,
         completionPer1m: completionRate,
@@ -76,7 +100,6 @@ document.querySelector("#save").addEventListener("click", async () => {
       retrievedAt: Date.now(),
     },
   };
-  const status = document.querySelector("#saved");
   if (capValid) {
     settings.maxSpendUsd = capNum;
     status.textContent = "Saved.";
@@ -88,10 +111,21 @@ document.querySelector("#save").addEventListener("click", async () => {
     status.textContent = "Saved other settings; spend cap unchanged (enter a positive number to change it).";
   }
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+  await load();
   setTimeout(() => (status.textContent = ""), 4000);
 });
 
+document.querySelector("#remove-key").addEventListener("click", async () => {
+  if (!await trustedLocalStorage) return;
+  const { settings = {} } = await chrome.storage.local.get(SETTINGS_KEY);
+  const { apiKey, credentialBase, ...rest } = settings;
+  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...rest, emberEnabled: false, allowPageText: false } });
+  await load();
+  document.querySelector("#saved").textContent = "Key removed. AI is off.";
+});
+
 document.querySelector("#export").addEventListener("click", async () => {
+  if (!await trustedLocalStorage) return;
   const { emberTrace } = await chrome.storage.local.get("emberTrace");
   const blob = new Blob([JSON.stringify(emberTrace || [], null, 2)], { type: "application/json" });
   const a = document.createElement("a");

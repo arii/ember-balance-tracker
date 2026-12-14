@@ -19,8 +19,9 @@
     <p class="note">
       Off by default. On a manual read, if the tracked element is found but its text cannot be parsed
       and you allow sending page text, the extension can ask the configured model to find the
-      balance in the page's visible text. Only page text is sent,
-      never cookies or credentials. Every call is logged with its token usage and estimated cost for
+      balance in up to 4,000 characters of visible text. Optional training sends the label and
+      picked sample instead. The key is sent in the authorization header only to your saved API.
+      Browser cookies are not sent. Every call is logged with its token usage and estimated cost for
       the hackathon proof-of-usage trace. Model, pricing and eligibility come from the
       selection below, which you attest from your provider account; the selection expires
       after 7 days and must be re-confirmed.
@@ -29,8 +30,9 @@
     <label><input id="allowPageText" type="checkbox" /> Also allow last-resort reads that send the page's visible text (off: refresh/re-teach prompts instead)</label>
     <label for="model">Model id (exactly as the API expects it)</label>
     <input id="model" type="text" placeholder="example-model-1.0" />
-    <label for="apiBase">Model API base URL (https)</label>
+    <label for="apiBase">Custom model API base URL (HTTPS)</label>
     <input id="apiBase" type="text" placeholder="https://api.example.com/v1" />
+    <p class="note">Verify the exact provider URL yourself. For a test endpoint, use a separate synthetic key and test data only.</p>
     <label for="promptPer1m">Input price, USD per 1M tokens</label>
     <input id="promptPer1m" type="text" inputmode="decimal" placeholder="0.50" />
     <label for="completionPer1m">Output price, USD per 1M tokens</label>
@@ -40,11 +42,13 @@
     <label><input id="freeAvailable" type="checkbox" /> A free tier is currently available for this model</label>
     <label><input id="paidAvailable" type="checkbox" /> Paid credit can be used for this model</label>
     <p class="note" id="selection-age"></p>
-    <label for="apiKey">API key (stored only in this browser)</label>
+    <label for="apiKey">New API key for this destination (blank to keep the saved key)</label>
     <input id="apiKey" type="password" autocomplete="off" />
+    <p class="note" id="credential-note"></p>
     <label for="maxSpend">Hard spend cap (USD). No Ember call is made at or over this total.</label>
     <input id="maxSpend" type="text" inputmode="decimal" placeholder="2" />
-    <button id="save" type="button">Save</button><span id="saved"></span>
+    <button id="save" type="button">Save</button>
+    <button id="remove-key" type="button">Remove key and turn off AI</button><span id="saved"></span>
 
     <h2>Usage trace</h2>
     <p class="note" id="trace-summary">No AI calls yet.</p>

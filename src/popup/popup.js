@@ -5,6 +5,8 @@ import { formatValue, formatMeta, titleFor, isStale, isUnverified, rowState } fr
 import { displayValue, readingView, foreignSameSiteFrames } from "../lib/display.js";
 import { parseTags, tagProblem, toolsForTask, fitRows, FIT_NOTE } from "../lib/task-fit.js";
 import { describeReadFailure } from "../lib/messages.js";
+import { boundApiBase } from "../lib/api-destination.js";
+import { trustedLocalStorage } from "../lib/storage-access.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, trackedPage, refreshPage } from "../lib/autoread.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -282,13 +284,14 @@ $("#train-btn").addEventListener("click", async () => {
 
 async function renderEmberLine() {
   const line = $("#ember-line");
-  const { settings } = await chrome.storage.local.get("settings");
-  const { emberTrace } = await chrome.storage.local.get("emberTrace");
+  const { settings, emberTrace } = await trustedLocalStorage
+    ? await chrome.storage.local.get(["settings", "emberTrace"]) : {};
   const s = summarizeTrace(emberTrace || [], { includeReservations: false });
   const spend = s.calls
     ? ` · ${s.calls} call${s.calls === 1 ? "" : "s"}${s.costUsd == null ? " (cost unknown)" : ` · ≈$${s.costUsd.toFixed(6)}`}`
     : "";
-  line.textContent = settings?.emberEnabled ? `Ember AI: on${spend} · ` : "Ember AI: off · ";
+  line.textContent = settings?.emberEnabled && settings.apiKey && boundApiBase(settings.selection?.apiBase, settings.credentialBase)
+    ? `Ember AI: on${spend} · ` : "Ember AI: off · ";
   const link = document.createElement("a");
   link.href = "#";
   link.textContent = "Settings";

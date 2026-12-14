@@ -47,7 +47,7 @@ async function importOptions(store = {}) {
 test("load shows a valid stored cap", async () => {
   const { els } = await importOptions({ settings: { maxSpendUsd: 0.5, apiKey: "k" } });
   assert.equal(els.maxSpend.value, "0.5");
-  assert.equal(els.apiKey.value, "k");
+  assert.equal(els.apiKey.value, "", "a stored key is not copied into the form");
 });
 
 test("load leaves the field blank on an invalid stored cap instead of injecting the default", async () => {
@@ -65,6 +65,7 @@ test("load leaves the field blank when no cap was ever set", async () => {
 test("save persists a valid cap as a number", async () => {
   const { els, handlers, store } = await importOptions({ settings: { maxSpendUsd: 2 } });
   els.maxSpend.value = "1.25";
+  els.apiBase.value = "https://api.example.test/v1";
   els.apiKey.value = "  sk-test  ";
   await handlers["save:click"]();
   assert.equal(store.settings.maxSpendUsd, 1.25);
@@ -76,6 +77,7 @@ test("save with an invalid cap preserves the prior stored cap and warns", async 
   for (const bad of ["junk", "-5", "0"]) {
     const { els, handlers, store } = await importOptions({ settings: { maxSpendUsd: 0.5, apiKey: "old" } });
     els.maxSpend.value = bad;
+    els.apiBase.value = "https://api.example.test/v1";
     els.apiKey.value = "new";
     await handlers["save:click"]();
     assert.equal(store.settings.maxSpendUsd, 0.5, `input ${JSON.stringify(bad)} must not overwrite the stored cap`);
