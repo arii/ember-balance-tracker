@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Audit locked dependencies
+        run: npm audit --package-lock-only --audit-level=high
       - run: npm ci
         env:
           PUPPETEER_SKIP_DOWNLOAD: '1'

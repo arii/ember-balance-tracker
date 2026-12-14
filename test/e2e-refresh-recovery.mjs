@@ -5,7 +5,7 @@ fs.cpSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), ".."), t
 const mf = JSON.parse(fs.readFileSync(tmp + "/manifest.json")); mf.host_permissions = ["<all_urls>"]; fs.writeFileSync(tmp + "/manifest.json", JSON.stringify(mf));
 let amount = "$50.00", present = true;
 const srv = http.createServer((q, r) => { r.setHeader("content-type", "text/html"); r.end(`<body><h3>Credits left</h3>${present ? `<div id=v style="font-size:28px">${amount}</div>` : ""}</body>`); }).listen(8941);
-const b = await puppeteer.launch({ headless: "new", args: [`--disable-extensions-except=${tmp}`, `--load-extension=${tmp}`, "--no-sandbox"] });
+const b = await puppeteer.launch({ headless: true, args: [`--disable-extensions-except=${tmp}`, `--load-extension=${tmp}`, "--no-sandbox"] });
 const sw = await b.waitForTarget((x) => x.type() === "service_worker"); const id = new URL(sw.url()).host;
 const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) process.exitCode = 1; };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
