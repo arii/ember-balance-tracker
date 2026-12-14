@@ -10,6 +10,7 @@ import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { validatePattern } from "./lib/regexcheck.js";
 import { budgetAllows, worstCaseCost, MAX_BODY_BYTES } from "./lib/trace.js";
 import { validateSelection } from "./lib/selection.js";
+import { normalizedBalanceUnit } from "./lib/candidates.js";
 
 let storeUpdateQueue = Promise.resolve();
 function enqueueStoreUpdate(fn) {
@@ -73,7 +74,9 @@ async function addTracker({ label, selector, anchor = null, url, pattern = null 
 // After training: if the AI fallback is enabled, ask the selected model once for a
 // deterministic extraction regex and keep it only if it reproduces the value
 // the user just clicked. Later reads then need no AI call.
-async function derivePattern(trackerId, trainingText) {
+// Exported for tests (the race test drives the store race directly); not a
+// runtime message — no shipped caller sends ebt:derive-pattern.
+export async function derivePattern(trackerId, trainingText) {
   const settings = await getStore(SETTINGS_KEY, {});
   if (!settings.emberEnabled || !settings.apiKey) return { ok: false, reason: "ember-disabled" };
   const built = validateSelection(settings.selection);
@@ -228,33 +231,10 @@ export async function armAllFrames(tabId) {
   return { armed: armedCount > 0, frameCount: (frames || []).length };
 }
 
-// Self-contained: serialized into every frame by scripting.executeScript,
-// so these must not close over module scope.
-function ebtAnchor(el) {
-  const normalize = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
-  const ownText = normalize(el.innerText || el.textContent || "");
-  let ancestor = el.parentElement;
-  for (let i = 0; i < 4 && ancestor; i++) {
-    const lines = [];
-    const walk = (node) => {
-      if (node.nodeType === 3) {
-        const t = normalize(node.textContent);
-        if (t) lines.push(t);
-      } else if (node.nodeType === 1) {
-        for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
-      }
-    };
-    walk(ancestor);
-    for (const line of lines) {
-      if (line !== ownText && line.length <= 60 && /[a-z]/.test(line) && !/^[\s$€£%0-9.,+\-()kKmM]*$/.test(line)) {
-        return line;
-      }
-    }
-    ancestor = ancestor.parentElement;
-  }
-  return null;
-}
-
+// readAtFunc is self-contained: serialized into every frame by
+// scripting.executeScript, so it must not close over module scope. Its nested
+// ebtAnchor and candidate regex are inline copies of src/lib/anchor.js and
+// src/lib/candidates.js; test/anchor.test.js locks the copies identical.
 function readAtFunc(selector, anchor, origin) {
   if (location.origin !== origin) return { ok: false, reason: "origin-changed" };
   if (/(?:^|\/)(?:login|sign[-_]?in|log[-_]?in|auth|oauth2?|captcha|challenge)(?:\/|$)/i.test(location.pathname) ||
@@ -326,9 +306,6 @@ function pageTextFunc(maxChars, origin) {
   const t = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
   return t.slice(0, maxChars);
 }
-
-const normalizedBalanceUnit = unit =>
-  unit?.toLowerCase().replace(/^(credit|point|token|hr|hour|minute)s$/, "$1") || null;
 
 // Merge per-frame reads: conflicting hits are ambiguous, and a hit beats a miss.
 export function pickFrameResult(results, anchorUnit = null) {
@@ -643,9 +620,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
         break;
       }
-      case "ebt:add-tracker":
-        sendResponse({ ok: true, tracker: await addTracker(msg) });
+      case "ebt:add-tracker": {
+        // The only message that creates trackers (used by the CI e2e seeds);
+        // the shipped training flow calls addTracker directly. Reject garbage
+        // instead of letting `new URL` throw a handler-error.
+        const t = msg && typeof msg === "object" ? msg : {};
+        const str = (v) => (typeof v === "string" ? v : "");
+        const optStr = (v) => (v == null || typeof v === "string" ? v ?? null : null);
+        if (!str(t.label).trim() || !str(t.selector).trim() || !str(t.url).trim()
+            || (t.anchor !== undefined && t.anchor !== null && typeof t.anchor !== "string")
+            || (t.pattern !== undefined && typeof t.pattern !== "string")) {
+          sendResponse({ ok: false, reason: "bad-tracker" });
+          break;
+        }
+        try { new URL(t.url); } catch { sendResponse({ ok: false, reason: "bad-tracker" }); break; }
+        sendResponse({ ok: true, tracker: await addTracker({ label: str(t.label), selector: str(t.selector), anchor: optStr(t.anchor), url: str(t.url), pattern: typeof t.pattern === "string" ? t.pattern : null }) });
         break;
+      }
       case "ebt:delete-tracker": {
         await updateTrackers((trackers) => {
           const idx = trackers.findIndex((t) => t.id === msg.id);
@@ -729,9 +720,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       case "ebt:refresh-tracker":
         sendResponse(await refreshTracker(msg.id));
-        break;
-      case "ebt:derive-pattern":
-        sendResponse(await derivePattern(msg.id, msg.trainingText));
         break;
       case "ebt:trace":
         sendResponse({ ok: true, trace: await getStore(TRACE_KEY, []) });

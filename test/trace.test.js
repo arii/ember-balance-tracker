@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeTraceEntry, summarizeTrace, estimateCost, worstCaseCost } from "../src/lib/trace.js";
+import { makeTraceEntry, summarizeTrace, estimateCost, worstCaseCost, budgetAllows } from "../src/lib/trace.js";
 
 // Neutral fixture selection facts: not any provider's real model or rates.
 const PRICING = { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" };
@@ -52,13 +52,16 @@ test("failed calls are traced with status and reason, without secrets", () => {
   assert.ok(!JSON.stringify(e).match(/bearer|api[-_]?key|authorization/i), "no credential material in a trace entry");
 });
 
-test("summary checks the budget cap when all usage is known", () => {
+test("summary totals known usage without a budget verdict; the guard decides", () => {
   const entries = [entry(), entry()];
   const s = summarizeTrace(entries);
   assert.deepEqual(s, {
     calls: 2, failedCalls: 0, pendingReservations: 0, promptTokens: 10000, completionTokens: 40,
-    totalTokens: 10040, costUsd: 0.00408, usageIncomplete: false, withinBudget: true,
+    totalTokens: 10040, costUsd: 0.00408, usageIncomplete: false,
   });
+  assert.ok(!("withinBudget" in s), "no verdict against a literal; budgetAllows compares the real cap");
+  assert.deepEqual(budgetAllows(entries, 2).allowed, true);
+  assert.deepEqual(budgetAllows(entries, 0.00408).allowed, false);
 });
 
 test("summary refuses a cost total when any usage is unknown", () => {
@@ -71,7 +74,7 @@ test("summary refuses a cost total when any usage is unknown", () => {
   assert.equal(s.failedCalls, 1);
   assert.equal(s.usageIncomplete, true);
   assert.equal(s.costUsd, null, "partial cost would understate spend");
-  assert.equal(s.withinBudget, null, "budget verdict is unknown, not optimistically true");
+  assert.equal(budgetAllows(entries, 2).allowed, false, "unknown cost blocks, not optimistically true");
 });
 
 test("budgetAllows blocks at the cap and on unknown cost", async () => {

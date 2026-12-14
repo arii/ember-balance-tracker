@@ -6,6 +6,7 @@ import { parseBalance } from "../src/lib/parse.js";
 import { appendReading, trackedPage } from "../src/lib/autoread.js";
 import { serializeTrackersExport } from "../src/lib/export.js";
 import { restoreTracker } from "../src/lib/restore.js";
+import { CANDIDATE_RE, normalizedBalanceUnit } from "../src/lib/candidates.js";
 
 export const TRACKERS_KEY = "trackers";
 
@@ -14,12 +15,6 @@ export const FIXTURES = [
   { id: "ambiguous", label: "Ambiguous Billing (ambiguous.html)", path: "/ambiguous.html" },
   { id: "redesigned", label: "Redesigned Billing (redesigned.html)", path: "/redesigned.html" },
 ];
-
-const CANDIDATE_RE = /^(?:[\s$€£+-]*|[+-]?(?:USD\s+|R\$\s*))\d[\d.,]*\s*[a-z%]{0,12}(\s+[a-z]{1,12})?$/i;
-
-export function normalizedBalanceUnit(unit) {
-  return unit?.toLowerCase().replace(/^(credit|point|token|hr|hour|minute)s$/, "$1") || null;
-}
 
 function resolveOrigin(urlOrPath, fallbackOrigin) {
   try {

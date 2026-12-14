@@ -92,6 +92,22 @@ test("Text identity: ebtAnchor function is identical across files", () => {
   assert.equal(a, c);
 });
 
+test("Static check: exactly one ebtAnchor definition in background.js (the serialized nested copy)", () => {
+  const src = fs.readFileSync("src/background.js", "utf8");
+  const defs = src.match(/^([ \t]*)function ebtAnchor\(/gm);
+  assert.equal(defs?.length, 1, "module-scope copy must stay deleted; only the readAtFunc nested copy may exist");
+  assert.ok(defs[0].startsWith(" "), "the surviving copy is the nested serialized one, not module scope");
+});
+
+test("Text identity: serialized candidate regex matches src/lib/candidates.js", async () => {
+  const { CANDIDATE_RE } = await import("../src/lib/candidates.js");
+  const src = fs.readFileSync("src/background.js", "utf8");
+  const readAt = src.slice(src.indexOf("function readAtFunc"));
+  const m = readAt.match(/if \(t && (\/.*?\/i)\.test\(t\)/);
+  assert.ok(m, "readAtFunc keeps its inline candidate regex");
+  assert.equal(m[1], `/${CANDIDATE_RE.source}/i`);
+});
+
 test("readAtFunc: healed when anchor matches a different tile", () => {
   const dom = makeDom(`
     <div class="card">

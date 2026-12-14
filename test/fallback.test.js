@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMockMetaServer } from "../demo/mock-meta.mjs";
-import { deriveRegexWithEmber, findBalanceWithEmber } from "../src/ember/client.js";
+import { deriveRegexWithEmber, findBalanceWithEmber, DERIVE_MAX_TOKENS } from "../src/ember/client.js";
 import { learnPattern, readWithFallback } from "../src/lib/fallback.js";
 import { summarizeTrace } from "../src/lib/trace.js";
 
@@ -70,7 +70,7 @@ test("every mock call yields complete proof-of-usage trace and cumulative budget
   const summary = summarizeTrace(trace);
   assert.deepEqual({ ...summary, costUsd: undefined }, {
     calls: 2, failedCalls: 0, pendingReservations: 0, promptTokens: 200, completionTokens: 16, totalTokens: 216,
-    costUsd: undefined, usageIncomplete: false, withinBudget: true,
+    costUsd: undefined, usageIncomplete: false,
   });
   // Unrounded authorization sum (float); exact cent figures belong to display.
   assert.ok(Math.abs(summary.costUsd - 0.000112) < 1e-12, `cost ${summary.costUsd}`);
@@ -220,8 +220,10 @@ test("reasoning-model starvation: tiny output caps yield model-none, production 
   assert.equal(starved.usage.completion_tokens, 32, "reasoning consumed the whole cap");
   // The production client's caps are above the starvation threshold.
   const clientSrc = await readFile(new URL("../src/ember/client.js", import.meta.url), "utf8");
-  const caps = [...clientSrc.matchAll(/maxTokens: (\d+)/g)].map((m) => Number(m[1]));
-  assert.ok(caps.length >= 2 && caps.every((c) => c >= 1000), `production output caps ${caps} must leave reasoning headroom`);
+  const names = [...clientSrc.matchAll(/maxTokens: ([A-Z_]+|\d+)/g)].map((m) => m[1]);
+  const resolved = names.map((n) => (/^\d+$/.test(n) ? Number(n) : { DERIVE_MAX_TOKENS }[n]));
+  assert.ok(names.length >= 2, `expected both production caps, found ${names}`);
+  assert.ok(resolved.every((c) => typeof c === "number" && c >= 1000), `production output caps ${names} must leave reasoning headroom`);
 });
 
 test("client sets reasoning_effort low and the trace records reasoning tokens", async (t) => {

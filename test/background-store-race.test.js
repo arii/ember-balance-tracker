@@ -68,7 +68,10 @@ function sendMessage(msg) {
 
 async function loadBackground() {
   await import("../src/background.js");
+  ({ derivePattern } = await import("../src/background.js"));
 }
+
+let derivePattern;
 
 test.before(async () => {
   await loadBackground();
@@ -139,7 +142,9 @@ test("derivePattern race with add-tracker preserves both and sets pattern", asyn
   assert.equal(firstAddResp.ok, true);
   const firstId = storageData[TRACKERS_KEY][0].id;
 
-  const derivePromise = sendMessage({ type: "ebt:derive-pattern", id: firstId, trainingText: "$100.05" });
+  // No ebt:derive-pattern message exists (no shipped caller); drive the
+  // store race through the exported function, same read-modify-write path.
+  const derivePromise = derivePattern(firstId, "$100.05");
   const addPromise = sendMessage({ type: "ebt:add-tracker", label: "second", selector: "sel2", url: "https://second.com", anchor: null });
 
   const [deriveResp, addResp] = await Promise.all([derivePromise, addPromise]);
@@ -155,4 +160,15 @@ test("derivePattern race with add-tracker preserves both and sets pattern", asyn
   assert.ok(second, "second tracker exists");
   assert.ok(first.pattern);
   assert.equal(first.pattern, deriveResp.pattern);
+});
+
+test("add-tracker rejects garbage instead of throwing a handler-error", async () => {
+  for (const bad of [
+    { label: "", selector: "s", url: "https://x.com" },
+    { label: "l", selector: "s", url: "not a url" },
+    { label: "l", selector: "s", url: "https://x.com", anchor: 42 },
+    null,
+  ]) {
+    assert.deepEqual(await sendMessage({ type: "ebt:add-tracker", ...bad }), { ok: false, reason: "bad-tracker" });
+  }
 });
