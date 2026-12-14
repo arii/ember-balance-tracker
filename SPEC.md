@@ -69,9 +69,11 @@ frame and the clicked frame reports back.
 - No `cookies` permission. Session reuse is implicit (the page is already signed in);
   the extension never reads or exports session data.
 - Model output is data (a pattern string or a short answer) and is validated before use.
-- Page text is sent to the model API only when the fallback is explicitly enabled, capped
-  at 4,000 characters.
-- The API key lives in `chrome.storage.local`, is never synced and is never in the repo.
+- Training sends the label and picked sample only when AI is enabled. Explicit manual reads
+  can send the label and up to 4,000 characters of visible page text only with separate opt-in.
+- The API key lives in trusted-context-only `chrome.storage.local`. It is bound to the
+  user-configured HTTPS API base, is sent only as an authorization header, and is not synced
+  or exported. The model API request does not follow redirects or attach browser cookies.
 
 ## 5. Status
 

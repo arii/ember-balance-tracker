@@ -1,7 +1,7 @@
 // AI fallback client. Optional fallback only.
 // The API key lives in chrome.storage.local (entered on the Options page),
-// is never bundled, and calls happen only when the user enabled the fallback
-// AND a deterministic read failed. Every call is trace-logged for the
+// is never bundled, and is used for opted-in training or a separately
+// consented last-resort manual read. Every call is trace-logged for the
 // hackathon's proof-of-usage requirement.
 //
 // The model, base URL and pricing NEVER live here: they arrive per call in
@@ -9,6 +9,7 @@
 // closed before any HTTP happens.
 
 import { makeTraceEntry } from "../lib/trace.js";
+import { boundApiBase } from "../lib/api-destination.js";
 
 // Hard input cap: a sanity limit on request size (the background guard's
 // reservation is priced from the selection's input bound, not from body
@@ -56,12 +57,13 @@ const REGEX_PROMPT = (label, sampleText) => [
 // means no HTTP happens at all. On failure returns a reason + HTTP status
 // only: the error body is never read into the result, and the API key never
 // leaves the header.
-async function chat({ apiKey, selection, messages, maxTokens, preSend }) {
+async function chat({ apiKey, credentialBase, selection, messages, maxTokens, preSend }) {
   const model = selection?.model;
-  const apiBase = selection?.apiBase;
-  if (typeof model !== "string" || !model || typeof apiBase !== "string" || !apiBase) {
+  if (typeof model !== "string" || !model) {
     return { ok: false, reason: "invalid-selection", status: null, noRequest: true };
   }
+  const apiBase = boundApiBase(selection?.apiBase, credentialBase);
+  if (!apiBase) return { ok: false, reason: "credential-destination-mismatch", status: null, noRequest: true };
   const body = JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0, reasoning_effort: "low" });
   const bodyBytes = new TextEncoder().encode(body).length;
   let reservationId = null;
@@ -72,8 +74,11 @@ async function chat({ apiKey, selection, messages, maxTokens, preSend }) {
   }
   let res;
   try {
-    res = await fetch(`${apiBase.replace(/\/$/, "")}/chat/completions`, {
+    res = await fetch(`${apiBase}/chat/completions`, {
       method: "POST",
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
       body,
     });
@@ -81,8 +86,17 @@ async function chat({ apiKey, selection, messages, maxTokens, preSend }) {
     return { ok: false, reason: "network-error", status: null, reservationId };
   }
   if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, reservationId };
-  const data = await res.json();
-  return { ok: true, text: data?.choices?.[0]?.message?.content?.trim() || "", finishReason: data?.choices?.[0]?.finish_reason ?? null, usage: data?.usage, reservationId };
+  try {
+    const data = await res.json();
+    const choice = data?.choices?.[0];
+    const content = choice?.message?.content;
+    if (!choice?.message || (content != null && (typeof content !== "string" || content.includes(apiKey)))) {
+      return { ok: false, reason: "bad-response", status: res.status, reservationId };
+    }
+    return { ok: true, text: content?.trim() || "", finishReason: choice.finish_reason ?? null, usage: data.usage, reservationId };
+  } catch {
+    return { ok: false, reason: "bad-response", status: res.status, reservationId };
+  }
 }
 
 // A trace exists IFF a request was actually sent. Budget-denied calls carry
@@ -102,9 +116,9 @@ const traceFor = (label, model, pricing, r) =>
 // short regex after light reasoning.
 export const DERIVE_MAX_TOKENS = 4000;
 
-export async function deriveRegexWithEmber({ apiKey, selection, label, sampleText, preSend }) {
+export async function deriveRegexWithEmber({ apiKey, credentialBase, selection, label, sampleText, preSend }) {
   if (!apiKey) return { ok: false, reason: "no-api-key" };
-  const r = await chat({ apiKey, selection, messages: REGEX_PROMPT(label, sampleText), maxTokens: 4000 /* = DERIVE_MAX_TOKENS, asserted in test */, preSend });
+  const r = await chat({ apiKey, credentialBase, selection, messages: REGEX_PROMPT(label, sampleText), maxTokens: 4000 /* = DERIVE_MAX_TOKENS, asserted in test */, preSend });
   const trace = traceFor(label, selection?.model ?? null, selection?.pricing ?? null, r);
   if (!r.ok) return { ok: false, reason: r.reason, trace, ...(r.noRequest ? { noRequest: true } : {}) };
   const pattern = r.text.replace(/^`+|`+$/g, "").trim();
@@ -112,9 +126,9 @@ export async function deriveRegexWithEmber({ apiKey, selection, label, sampleTex
   return { ok: true, pattern, trace };
 }
 
-export async function findBalanceWithEmber({ apiKey, selection, label, pageText, preSend }) {
+export async function findBalanceWithEmber({ apiKey, credentialBase, selection, label, pageText, preSend }) {
   if (!apiKey) return { ok: false, reason: "no-api-key" };
-  const r = await chat({ apiKey, selection, messages: PROMPT(label, pageText), maxTokens: 1000, preSend });
+  const r = await chat({ apiKey, credentialBase, selection, messages: PROMPT(label, pageText), maxTokens: 1000, preSend });
   const trace = traceFor(label, selection?.model ?? null, selection?.pricing ?? null, r);
   if (!r.ok) return { ok: false, reason: r.reason, trace, ...(r.noRequest ? { noRequest: true } : {}) };
   if (!r.text || /^NONE\b/i.test(r.text)) return { ok: false, reason: "model-none", trace };

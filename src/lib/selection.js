@@ -4,6 +4,8 @@
 // invalid, stale or ineligible selection. No model ids, prices or provider
 // priority lists live here or anywhere else in the code - all of them arrive
 // inside the selection object, which the user attests when saving settings.
+import { normalizeTransportBase } from "./api-destination.js";
+
 export const DEFAULT_SELECTION_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -18,11 +20,8 @@ export function validateSelection(raw, now = Date.now()) {
   if (!isRecord(raw)) return { ok: false, reason: "selection-missing" };
   const { model, apiBase, pricing, maxInputTokens, eligibility, retrievedAt, maxAgeMs } = raw;
   if (!isNonEmptyString(model)) return { ok: false, reason: "selection-invalid" };
-  // https everywhere, except loopback mock servers used by tests and local
-  // development (same carve-out as the secure-context rules).
-  if (!isNonEmptyString(apiBase) || !/^https:\/\//.test(apiBase)) {
-    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(apiBase)) return { ok: false, reason: "selection-invalid" };
-  }
+  const destination = normalizeTransportBase(apiBase);
+  if (!destination) return { ok: false, reason: "selection-invalid" };
   if (!isRecord(pricing) || !isValidRate(pricing.promptPer1m) || !isValidRate(pricing.completionPer1m)) {
     return { ok: false, reason: "selection-invalid" };
   }
@@ -43,7 +42,7 @@ export function validateSelection(raw, now = Date.now()) {
     ok: true,
     selection: {
       model: model.trim(),
-      apiBase: apiBase.trim(),
+      apiBase: destination,
       pricing: { promptPer1m: pricing.promptPer1m, completionPer1m: pricing.completionPer1m, currency: pricing.currency.trim() },
       maxInputTokens,
       eligibility: { freeAvailable: eligibility.freeAvailable, paidAvailable: eligibility.paidAvailable },
