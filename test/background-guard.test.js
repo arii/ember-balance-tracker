@@ -113,3 +113,22 @@ test("unknown-cost history blocks further spend until resolved", async () => {
   assert.equal(g.allowed, false);
   assert.equal(g.reason, "budget-cost-unknown");
 });
+
+test("an interrupted call settles as unresolved: unknown spend stays fail-closed, never duplicated", async () => {
+  reset({ maxSpendUsd: 100 });
+  const g = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION });
+  assert.equal(g.allowed, true);
+  // Timeout after send: trace exists (request went out), usage unknown.
+  await settleReservation({ trace: {
+    ts: new Date().toISOString(), reservationId: g.reservationId, model: "test-model-a",
+    ok: false, status: null, error: "timeout", usageKnown: false,
+    promptTokens: null, completionTokens: null, totalTokens: null, costUsd: null,
+  } }, { trackerId: "t1" });
+  assert.equal(store.emberTrace.length, 1, "settle replaces the pending reservation, never duplicates");
+  assert.equal(store.emberTrace[0].pending, undefined);
+  assert.equal(store.emberTrace[0].error, "timeout", "the audit trail names the interruption");
+  const next = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION });
+  assert.equal(next.allowed, false);
+  assert.equal(next.reason, "budget-cost-unknown", "unresolved spend blocks further calls");
+  assert.equal(store.emberTrace.length, 1, "the denial itself reserves nothing");
+});
