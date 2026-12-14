@@ -154,9 +154,16 @@ try {
   await fixture.waitForFunction(() => Boolean(window.__ebt));
   await fixture.click("#balance");
   await demo.waitForFunction(() => document.querySelector("#status").textContent.includes('Now tracking "Synthetic web balance"'));
-  await demo.click(".read-now-btn");
+  const row = await demo.waitForFunction(() =>
+    Array.from(document.querySelectorAll("#tracker-list > li")).find((item) =>
+      item.textContent.includes("Synthetic web balance"))
+  );
+  await (await row.asElement().$(".read-now-btn")).click();
   await demo.waitForFunction(() => document.querySelector("#status").textContent.includes('Read "Synthetic web balance"'));
-  await demo.waitForFunction(() => document.querySelector(".t-value")?.textContent === "$100.05");
+  await demo.waitForFunction(() =>
+    Array.from(document.querySelectorAll("#tracker-list > li")).some((item) =>
+      item.textContent.includes("Synthetic web balance") && item.querySelector(".t-value")?.textContent === "$100.05")
+  );
   check("web dashboard teaches and reads the synthetic fixture", true);
 
   console.log(failures === 0 ? "ALL E2E CHECKS PASSED" : `${failures} E2E CHECK(S) FAILED`);
