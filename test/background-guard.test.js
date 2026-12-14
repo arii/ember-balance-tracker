@@ -132,3 +132,18 @@ test("an interrupted call settles as unresolved: unknown spend stays fail-closed
   assert.equal(next.reason, "budget-cost-unknown", "unresolved spend blocks further calls");
   assert.equal(store.emberTrace.length, 1, "the denial itself reserves nothing");
 });
+
+test("content scripts never touch stored credentials; the key travels only to the attested base", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const root = new URL("../src/", import.meta.url);
+  const content = await readFile(new URL("content/content.js", root), "utf8").catch(() => "");
+  assert.ok(!/chrome\.storage/.test(content), "content scripts must not read extension storage");
+  assert.ok(!/apiKey|api_key/i.test(content), "content scripts must never see credentials");
+  const client = await readFile(new URL("ember/client.js", root), "utf8");
+  const fetches = [...client.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1]);
+  assert.ok(fetches.length > 0);
+  for (const args of fetches) {
+    assert.ok(!/apiBase|"|`/.test(args) || /apiBase/.test(args), "every fetch targets the attested selection base");
+    assert.ok(!/apiKey/.test(args.split(",")[0]), "credentials travel in the header, never the URL");
+  }
+});

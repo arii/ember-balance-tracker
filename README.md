@@ -71,6 +71,7 @@ Muse shows its credits inside an embedded billing frame on another origin, which
   page's visible text (capped at 4,000 chars) is sent to Meta's API. Never cookies,
   never credentials.
 - All trackers, history, settings and the usage trace live in `chrome.storage.local`.
+- Bound destination: the API key is only ever sent to the saved model URL. Options refuses to save a selection that is unreachable, undecodable, or ineligible, and keeps the last good one; page-content scripts cannot read stored data at all.
 
 ## Development
 
