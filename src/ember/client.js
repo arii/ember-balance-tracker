@@ -55,8 +55,12 @@ const REGEX_PROMPT = (label, sampleText) => [
 // UTF-8 byte count and output cap before any request leaves, and a denial
 // means no HTTP happens at all. On failure returns a reason + HTTP status
 // only: the error body is never read into the result, and the API key never
-// leaves the header.
-async function chat({ apiKey, selection, messages, maxTokens, preSend }) {
+// leaves the header. This function never throws for transport or provider
+// failures: timeout, network error and malformed responses all come back as
+// { ok: false, reason }, so callers can always settle the reservation and
+// report accurately instead of bypassing settlement on an exception.
+export const FETCH_TIMEOUT_MS = 60_000;
+async function chat({ apiKey, selection, messages, maxTokens, preSend, timeoutMs = FETCH_TIMEOUT_MS }) {
   const model = selection?.model;
   const apiBase = selection?.apiBase;
   if (typeof model !== "string" || !model || typeof apiBase !== "string" || !apiBase) {
@@ -70,19 +74,39 @@ async function chat({ apiKey, selection, messages, maxTokens, preSend }) {
     if (!gate.allowed) return { ok: false, reason: gate.reason || "budget-denied", status: null, budget: gate, noRequest: true };
     reservationId = gate.reservationId ?? null;
   }
+  const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : FETCH_TIMEOUT_MS;
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = setTimeout(() => ctrl?.abort(), timeout);
   let res;
   try {
     res = await fetch(`${apiBase.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
       body,
+      ...(ctrl ? { signal: ctrl.signal } : {}),
     });
-  } catch {
-    return { ok: false, reason: "network-error", status: null, reservationId };
+  } catch (err) {
+    return { ok: false, reason: err?.name === "AbortError" ? "timeout" : "network-error", status: null, reservationId };
+  } finally {
+    clearTimeout(timer);
   }
   if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, reservationId };
-  const data = await res.json();
-  return { ok: true, text: data?.choices?.[0]?.message?.content?.trim() || "", finishReason: data?.choices?.[0]?.finish_reason ?? null, usage: data?.usage, reservationId };
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    return { ok: false, reason: "bad-response", status: res.status, reservationId };
+  }
+  // Shape-check the envelope: data must be an object, choices if present an
+  // array. A missing/null message content is a VALID empty answer (existing
+  // length-cutoff behavior), not a malformed response. Usage is validated
+  // downstream (unknown stays unknown, never zero).
+  if (typeof data !== "object" || data === null || (data.choices !== undefined && !Array.isArray(data.choices))) {
+    return { ok: false, reason: "bad-response", status: res.status, reservationId };
+  }
+  const message = data.choices?.[0]?.message;
+  const text = typeof message?.content === "string" ? message.content.trim() : "";
+  return { ok: true, text, finishReason: data.choices?.[0]?.finish_reason ?? null, usage: data?.usage, reservationId };
 }
 
 // A trace exists IFF a request was actually sent. Budget-denied calls carry

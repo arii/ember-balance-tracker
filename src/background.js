@@ -81,8 +81,18 @@ async function derivePattern(trackerId, trainingText) {
   const trackers = await getStore(TRACKERS_KEY, []);
   const t = trackers.find((x) => x.id === trackerId);
   if (!t) return { ok: false, reason: "unknown-tracker" };
-  const learned = await learnPattern({ settings, label: t.label, trainingText, preSend: reserveForSend });
-  await settleReservation(learned, { trackerId, purpose: "derive-regex" });
+  // The local tracker and its first reading are already saved by the caller;
+  // the AI step must never take that success report down with it. Any
+  // unexpected exception here becomes a recorded failure, and a reservation
+  // already written stays pending (spending its worst case) as the audit
+  // trail - settlement still runs for every result that carries a trace.
+  let learned;
+  try {
+    learned = await learnPattern({ settings, label: t.label, trainingText, preSend: reserveForSend });
+  } catch {
+    learned = { ok: false, reason: "ai-interrupted" };
+  }
+  await settleReservation(learned, { trackerId, purpose: "derive-regex" }).catch(() => {});
   // Keep the outcome visible in the popup instead of failing silently.
   const result = learned.ok
     ? { ok: true, pattern: learned.pattern }
