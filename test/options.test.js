@@ -148,3 +148,43 @@ test("grants load lists stored grants and remove drops them before save", async 
   await handlers["save:click"]();
   assert.equal(store.settings.grants.length, 1, "remove requires a click; save preserves the list");
 });
+
+test("save refuses an unreachable model destination and keeps the prior selection", async () => {
+  const prior = {
+    model: "test-model-a", apiBase: "https://api.example.test/v1",
+    pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
+    maxInputTokens: 500000,
+    eligibility: { freeAvailable: false, paidAvailable: true },
+    retrievedAt: Date.now(),
+  };
+  const { els, handlers, store } = await importOptions({ settings: { maxSpendUsd: 2, selection: prior } });
+  els["apiBase"].value = "http://public.example.com/v1";
+  els["model"].value = "test-model-a";
+  els.maxSpend.value = "2";
+  await handlers["save:click"]();
+  assert.deepEqual(store.settings.selection, prior, "unreachable URL must not overwrite the attested selection");
+  assert.match(els.saved.textContent, /not saved/);
+});
+
+test("save accepts a loopback test server and otherwise requires https", async () => {
+  const { els, handlers, store } = await importOptions({ settings: {} });
+  const fill = (base) => {
+    els["model"].value = "m";
+    els["apiBase"].value = base;
+    els["promptPer1m"].value = "0.4";
+    els["completionPer1m"].value = "2";
+    els["maxInputTokens"].value = "1000";
+    els["freeAvailable"].checked = false;
+    els["paidAvailable"].checked = true;
+    els["enabled"].checked = true;
+    els.maxSpend.value = "2";
+  };
+  fill("http://127.0.0.1:9/v1");
+  await handlers["save:click"]();
+  assert.equal(store.settings.selection.apiBase, "http://127.0.0.1:9/v1");
+  assert.equal(els.saved.textContent, "Saved.");
+  fill("http://public.example.com/v1");
+  await handlers["save:click"]();
+  assert.equal(store.settings.selection.apiBase, "http://127.0.0.1:9/v1", "plain-http public URL refused");
+  assert.match(els.saved.textContent, /not saved/);
+});

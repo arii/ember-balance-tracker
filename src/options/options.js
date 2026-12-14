@@ -1,4 +1,5 @@
 import { summarizeTrace } from "../lib/trace.js";
+import { validateSelection } from "../lib/selection.js";
 
 const SETTINGS_KEY = "settings";
 // Display-only default, matching background.js DEFAULT_MAX_SPEND_USD.
@@ -97,6 +98,7 @@ document.querySelector("#grant-add").addEventListener("click", () => {
 });
 
 document.querySelector("#save").addEventListener("click", async () => {
+  const status = document.querySelector("#saved");
   const { settings: prior = {} } = await chrome.storage.local.get(SETTINGS_KEY);
   const rawCap = document.querySelector("#maxSpend").value.trim();
   const capNum = Number(rawCap);
@@ -131,7 +133,37 @@ document.querySelector("#save").addEventListener("click", async () => {
       retrievedAt: Date.now(),
     },
   };
-  const status = document.querySelector("#saved");
+  // Save-time binding check: the key is only ever sent to the attested base
+  // URL, so refuse to store a selection that could not be sent. The loopback
+  // exception exists for local test servers (see selection.js); anything
+  // else must be https. Only runs when AI is enabled or any model field was
+  // touched, so cap-only saves stay clean; prior valid settings are
+  // preserved on refusal, like the cap.
+  const aiTouched = settings.emberEnabled
+    || settings.selection.model !== "" || settings.selection.apiBase !== ""
+    || settings.selection.pricing.promptPer1m != null || settings.selection.pricing.completionPer1m != null
+    || settings.selection.maxInputTokens != null;
+  if (aiTouched) {
+    const checked = validateSelection(settings.selection);
+    if (!checked.ok) {
+      if (prior.selection !== undefined) settings.selection = prior.selection;
+      else delete settings.selection;
+      status.textContent = `Model settings not saved: ${checked.reason}. Fix the model, URL, rates, or eligibility and save again.`;
+      if (capValid) {
+        settings.maxSpendUsd = capNum;
+      } else if (prior.maxSpendUsd !== undefined) {
+        settings.maxSpendUsd = prior.maxSpendUsd;
+      }
+      await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+      setTimeout(() => (status.textContent = ""), 4000);
+      return;
+    }
+    settings.selection = checked.selection;
+  } else if (prior.selection !== undefined) {
+    settings.selection = prior.selection;
+  } else {
+    delete settings.selection;
+  }
   if (capValid) {
     settings.maxSpendUsd = capNum;
     status.textContent = "Saved.";
