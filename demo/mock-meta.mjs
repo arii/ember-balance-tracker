@@ -52,7 +52,7 @@ export function createMockMetaServer({ deriveSequence = ["valid", "invalid", "da
     };
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({
-      model: "muse-ember-1.0",
+      model: "test-model-a",
       choices: [{ message: { role: "assistant", content } }],
       ...(usage ? { usage } : {}),
     }));

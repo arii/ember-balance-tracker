@@ -6,7 +6,18 @@ import { deriveRegexWithEmber, findBalanceWithEmber } from "../src/ember/client.
 import { learnPattern, readWithFallback } from "../src/lib/fallback.js";
 import { summarizeTrace } from "../src/lib/trace.js";
 
-const enabled = (apiBase, allowPageText = true) => ({ emberEnabled: true, apiKey: "local-test-only", apiBase, allowPageText });
+const SELECTION = {
+  model: "test-model-a",
+  apiBase: "http://127.0.0.1:1/v1",
+  pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
+  maxInputTokens: 500_000,
+  eligibility: { freeAvailable: false, paidAvailable: true },
+  retrievedAt: Date.now(),
+};
+const enabled = (apiBase, allowPageText = true) => ({
+  emberEnabled: true, apiKey: "local-test-only", allowPageText,
+  selection: { ...SELECTION, apiBase },
+});
 
 test("consent off makes no fallback call", async () => {
   let calls = 0;
@@ -48,13 +59,13 @@ test("every mock call yields complete proof-of-usage trace and cumulative budget
   const mock = createMockMetaServer({ deriveSequence: ["valid"] });
   const apiBase = await mock.listen();
   t.after(() => mock.close());
-  const derive = await deriveRegexWithEmber({ apiBase, apiKey: "local-test-only", label: "balance", sampleText: "$100.05" });
-  const find = await findBalanceWithEmber({ apiBase, apiKey: "local-test-only", label: "balance", pageText: "Available balance $100.05" });
+  const derive = await deriveRegexWithEmber({ apiKey: "local-test-only", selection: { ...SELECTION, apiBase }, label: "balance", sampleText: "$100.05" });
+  const find = await findBalanceWithEmber({ apiKey: "local-test-only", selection: { ...SELECTION, apiBase }, label: "balance", pageText: "Available balance $100.05" });
   const trace = [derive.trace, find.trace];
   assert.equal(mock.calls.length, 2);
   assert.deepEqual(trace.map((e) => [e.model, e.promptTokens, e.completionTokens, e.costUsd]), [
-    ["muse-ember-1.0", 120, 12, 0.000018],
-    ["muse-ember-1.0", 80, 4, 0.00001],
+    ["test-model-a", 120, 12, 0.000072],
+    ["test-model-a", 80, 4, 0.00004],
   ]);
   const summary = summarizeTrace(trace);
   assert.deepEqual({ ...summary, costUsd: undefined }, {
@@ -62,12 +73,12 @@ test("every mock call yields complete proof-of-usage trace and cumulative budget
     costUsd: undefined, usageIncomplete: false, withinBudget: true,
   });
   // Unrounded authorization sum (float); exact cent figures belong to display.
-  assert.ok(Math.abs(summary.costUsd - 0.000028) < 1e-12, `cost ${summary.costUsd}`);
+  assert.ok(Math.abs(summary.costUsd - 0.000112) < 1e-12, `cost ${summary.costUsd}`);
   const exported = JSON.parse(JSON.stringify(trace));
   assert.equal(exported.length, mock.calls.length);
   for (const entry of exported) {
     assert.ok(entry.ts);
-    assert.equal(entry.model, "muse-ember-1.0");
+    assert.equal(entry.model, "test-model-a");
     assert.equal(typeof entry.promptTokens, "number");
     assert.equal(typeof entry.completionTokens, "number");
     assert.equal(typeof entry.totalTokens, "number");
@@ -92,7 +103,7 @@ test("lazy getPageText is only called after the consent gate passes", async () =
   });
   assert.equal(denied.ok, false); assert.equal(fetched, 0); assert.equal(calls, 0);
   const allowed = await readWithFallback({
-    text: "no numbers", pattern: null, settings: { emberEnabled: true, apiKey: "k", allowPageText: true, apiBase: "mock" },
+    text: "no numbers", pattern: null, settings: { emberEnabled: true, apiKey: "k", allowPageText: true, selection: SELECTION },
     label: "x", getPageText: async () => { fetched++; return "Balance $100.05"; },
     call: async () => { calls++; return { ok: true, text: "Balance $100.05", trace: {} }; },
   });
@@ -104,12 +115,12 @@ test("HTTP errors are traced with status and never leak the API key", async (t) 
   const apiBase = await mock.listen();
   t.after(() => mock.close());
   const key = "local-test-only";
-  const derive = await deriveRegexWithEmber({ apiBase, apiKey: key, label: "balance", sampleText: "$100.05" });
-  const find = await findBalanceWithEmber({ apiBase, apiKey: key, label: "balance", pageText: "no numbers" });
+  const derive = await deriveRegexWithEmber({ apiKey: key, selection: { ...SELECTION, apiBase }, label: "balance", sampleText: "$100.05" });
+  const find = await findBalanceWithEmber({ apiKey: key, selection: { ...SELECTION, apiBase }, label: "balance", pageText: "no numbers" });
   assert.equal(derive.ok, false); assert.equal(derive.trace.ok, false); assert.equal(derive.trace.status, 500);
   assert.equal(find.ok, false); assert.equal(find.trace.ok, false); assert.equal(find.trace.status, 401);
   for (const e of [derive.trace, find.trace]) {
-    assert.equal(e.model, "muse-ember-1.0");
+    assert.equal(e.model, "test-model-a");
     assert.equal(e.costUsd, null);
     assert.ok(!JSON.stringify(e).includes(key), "trace must not contain the API key");
   }
@@ -123,7 +134,7 @@ test("successful call with missing usage is traced as unknown, not zero-cost", a
   const mock = createMockMetaServer({ deriveSequence: ["no-usage"] });
   const apiBase = await mock.listen();
   t.after(() => mock.close());
-  const derive = await deriveRegexWithEmber({ apiBase, apiKey: "local-test-only", label: "balance", sampleText: "$100.05" });
+  const derive = await deriveRegexWithEmber({ apiKey: "local-test-only", selection: { ...SELECTION, apiBase }, label: "balance", sampleText: "$100.05" });
   assert.equal(derive.ok, true);
   assert.equal(derive.trace.ok, true);
   assert.equal(derive.trace.usageKnown, false);
@@ -136,7 +147,7 @@ test("preSend denial blocks both derive and fallback before any API traffic, wit
   const apiBase = await mock.listen();
   t.after(() => mock.close());
   const deny = async () => ({ allowed: false, reason: "budget-exceeded" });
-  const settings = { emberEnabled: true, apiKey: "local-test-only", apiBase, allowPageText: true };
+  const settings = { emberEnabled: true, apiKey: "local-test-only", apiBase, allowPageText: true, selection: { ...SELECTION, apiBase } };
   const learned = await learnPattern({ settings, label: "x", trainingText: "$100.05", preSend: deny });
   assert.equal(learned.ok, false); assert.equal(learned.reason, "budget-exceeded");
   assert.equal(learned.trace, undefined, "a denied call never reached the API: no usage trace");
@@ -161,7 +172,7 @@ test("preSend sees the exact serialized request body bytes", async (t) => {
   t.after(() => mock.close());
   let seen;
   const measure = async ({ bodyBytes, maxTokens }) => { seen = { bodyBytes, maxTokens }; return { allowed: true, reservationId: "r1" }; };
-  const r = await findBalanceWithEmber({ apiBase, apiKey: "local-test-only", label: "balance", pageText: "Balance $100.05", preSend: measure });
+  const r = await findBalanceWithEmber({ apiKey: "local-test-only", selection: { ...SELECTION, apiBase }, label: "balance", pageText: "Balance $100.05", preSend: measure });
   assert.equal(r.ok, true);
   assert.equal(seen.bodyBytes, mock.calls[0].bodyBytes, "reservation bound is the actual serialized body, not an estimate");
   assert.equal(seen.maxTokens, 1000);
@@ -173,7 +184,7 @@ test("label is capped so user input cannot blow up the bounded body", async (t) 
   const apiBase = await mock.listen();
   t.after(() => mock.close());
   const huge = "x".repeat(100000);
-  const r = await findBalanceWithEmber({ apiBase, apiKey: "local-test-only", label: huge, pageText: "Balance $100.05" });
+  const r = await findBalanceWithEmber({ apiKey: "local-test-only", selection: { ...SELECTION, apiBase }, label: huge, pageText: "Balance $100.05" });
   assert.equal(r.ok, true);
   assert.ok(mock.calls[0].bodyBytes < 20000, `body stayed bounded with a 100k-char label: ${mock.calls[0].bodyBytes}`);
 });
@@ -202,7 +213,7 @@ test("reasoning-model starvation: tiny output caps yield model-none, production 
   const res = await fetch(`${apiBase}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer local-test-only" },
-    body: JSON.stringify({ model: "muse-ember-1.0", messages: [{ role: "user", content: "Balance $100.05" }], max_tokens: 32 }),
+    body: JSON.stringify({ model: "test-model-a", messages: [{ role: "user", content: "Balance $100.05" }], max_tokens: 32 }),
   });
   const starved = await res.json();
   assert.equal(starved.choices[0].message.content, "");
@@ -217,7 +228,7 @@ test("client sets reasoning_effort low and the trace records reasoning tokens", 
   const mock = createMockMetaServer({ deriveSequence: ["valid"] });
   const apiBase = await mock.listen();
   t.after(() => mock.close());
-  const derive = await deriveRegexWithEmber({ apiBase, apiKey: "local-test-only", label: "balance", sampleText: "$100.05" });
+  const derive = await deriveRegexWithEmber({ apiKey: "local-test-only", selection: { ...SELECTION, apiBase }, label: "balance", sampleText: "$100.05" });
   assert.equal(derive.ok, true);
   assert.equal(mock.calls[0].request.reasoning_effort, "low", "direct-answer tasks must not run at the 'max' default");
   assert.equal(typeof derive.trace.reasoningTokens, "number", "billed reasoning tokens are part of the honest trace");

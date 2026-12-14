@@ -1,16 +1,17 @@
-// Bounded live test of the Ember fallback path against the real Meta Model API.
+// Bounded live test of the AI fallback path against a real model API.
 // Proof for the hackathon's "show prompt/token usage" requirement AND the
 // calibration gate for the spend guard: exercises the production client,
 // prompts and pricing code, with a hard dollar cap and a persistent ledger.
+// The model, base URL, rates and eligibility come from EMBER_TEST_* env vars
+// (a validated selection); nothing model-specific is hardcoded here.
 //
 //  - PRE-SEND RESERVATION, HONEST BOUND: the client serializes the exact
 //    request body and reports its real UTF-8 byte count + output cap to the
 //    preSend gate BEFORE fetch; a gate denial means no HTTP leaves at all.
-//    The reservation is priced from the PROVABLE bound (official context
-//    window x long-context rate + max_tokens x long-context output rate),
-//    not from any tokens-per-byte assumption - Meta documents no such ratio.
-//    The measured bytes are recorded as expected size; every call settles at
-//    ACTUAL provider-reported usage, tier-aware.
+//    The reservation is priced from the selection's PROVABLE bound (input
+//    bound x input rate + max_tokens x output rate), not from any
+//    tokens-per-byte assumption. The measured bytes are recorded as
+//    expected size; every call settles at ACTUAL provider-reported usage.
 //  - SHARED AGGREGATE LEDGER: scripts/live-ledger.json persists across runs
 //    and holds every attempt, including auth probes, failed calls and debug
 //    runs. It is gitignored and private: token/cost figures only, never
@@ -34,8 +35,9 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { deriveRegexWithEmber, findBalanceWithEmber, DEFAULT_API_BASE } from "../src/ember/client.js";
-import { worstCaseCost, summarizeTrace, MAX_TIER_BODY_BYTES } from "../src/lib/trace.js";
+import { deriveRegexWithEmber, findBalanceWithEmber } from "../src/ember/client.js";
+import { worstCaseCost, summarizeTrace, MAX_BODY_BYTES } from "../src/lib/trace.js";
+import { validateSelection } from "../src/lib/selection.js";
 import { validatePattern } from "../src/lib/regexcheck.js";
 import { parseBalance } from "../src/lib/parse.js";
 
@@ -45,7 +47,34 @@ if (!Number.isFinite(CAP_USD) || CAP_USD <= 0) {
   process.exit(2);
 }
 const API_KEY = process.env.EMBER_TEST_KEY || "";
-const API_BASE = process.env.EMBER_API_BASE || DEFAULT_API_BASE;
+function requiredEnv(name) {
+  const v = (process.env[name] || "").trim();
+  if (!v) { console.error(`${name} is required (validated model selection; nothing is hardcoded).`); process.exit(2); }
+  return v;
+}
+function requiredRate(name) {
+  const v = Number(process.env[name]);
+  if (!Number.isFinite(v) || v < 0) { console.error(`${name} must be a non-negative number (USD per 1M tokens).`); process.exit(2); }
+  return v;
+}
+const SELECTION_RAW = {
+  model: requiredEnv("EMBER_TEST_MODEL"),
+  apiBase: requiredEnv("EMBER_TEST_API_BASE"),
+  pricing: {
+    promptPer1m: requiredRate("EMBER_TEST_PRICE_PROMPT_PER_1M"),
+    completionPer1m: requiredRate("EMBER_TEST_PRICE_COMPLETION_PER_1M"),
+    currency: "USD",
+  },
+  maxInputTokens: (() => { const v = Number(process.env.EMBER_TEST_MAX_INPUT_TOKENS); if (!Number.isInteger(v) || v <= 0) { console.error("EMBER_TEST_MAX_INPUT_TOKENS must be a positive integer."); process.exit(2); } return v; })(),
+  eligibility: {
+    freeAvailable: process.env.EMBER_TEST_FREE_AVAILABLE === "1",
+    paidAvailable: process.env.EMBER_TEST_PAID_AVAILABLE !== "0",
+  },
+  retrievedAt: Date.now(),
+};
+const SELECTION_CHECK = validateSelection(SELECTION_RAW);
+if (!SELECTION_CHECK.ok) { console.error(`test selection invalid: ${SELECTION_CHECK.reason}; refusing to run`); process.exit(2); }
+const SELECTION = SELECTION_CHECK.selection;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LEDGER_PATH = path.join(root, "scripts", "live-ledger.json");
 
@@ -61,7 +90,7 @@ if (!API_KEY) {
 const steps = [
   {
     name: "auth-shape",
-    run: (preSend) => findBalanceWithEmber({ apiBase: API_BASE, apiKey: API_KEY, label: "Account balance", pageText: "Account balance: $1.00", preSend }),
+    run: (preSend) => findBalanceWithEmber({ apiKey: API_KEY, selection: SELECTION, label: "Account balance", pageText: "Account balance: $1.00", preSend }),
     verify: (r) => {
       if (!r.ok) return `auth call failed: ${r.reason}`;
       const parsed = parseBalance(r.text);
@@ -70,7 +99,7 @@ const steps = [
   },
   {
     name: "derive-regex",
-    run: (preSend) => deriveRegexWithEmber({ apiBase: API_BASE, apiKey: API_KEY, label: "Runware credits", sampleText: "Available balance: $100.05", preSend }),
+    run: (preSend) => deriveRegexWithEmber({ apiKey: API_KEY, selection: SELECTION, label: "Runware credits", sampleText: "Available balance: $100.05", preSend }),
     verify: (r) => {
       if (!r.ok) return `derive failed: ${r.reason}`;
       const check = validatePattern(r.pattern, "Available balance: $100.05", parseBalance("Available balance: $100.05").value);
@@ -80,7 +109,7 @@ const steps = [
   {
     name: "find-ambiguous",
     run: (preSend) => findBalanceWithEmber({
-      apiBase: API_BASE, apiKey: API_KEY, label: "Available balance",
+      apiKey: API_KEY, selection: SELECTION, label: "Available balance",
       pageText: "Account overview Last payment: $24.00 Plan price: $49.00 Available balance: $100.05 Pending charge: $7.50",
       preSend,
     }),
@@ -167,13 +196,14 @@ for (const step of steps) {
   // The production client calls this gate AFTER serializing the exact request
   // body and BEFORE fetch. Reserve the measured cost; deny = no HTTP at all.
   const preSend = async ({ bodyBytes, maxTokens }) => {
-    if (!Number.isFinite(bodyBytes) || bodyBytes <= 0 || bodyBytes > MAX_TIER_BODY_BYTES) {
+    if (!Number.isFinite(bodyBytes) || bodyBytes <= 0 || bodyBytes > MAX_BODY_BYTES) {
       return { allowed: false, reason: "body-bound-invalid" };
     }
     if (!Number.isFinite(maxTokens) || maxTokens <= 0) {
       return { allowed: false, reason: "output-cap-invalid" };
     }
-    const reservedUsd = worstCaseCost({ maxTokens });
+    const reservedUsd = worstCaseCost({ maxTokens, pricing: SELECTION.pricing, maxInputTokens: SELECTION.maxInputTokens });
+    if (reservedUsd == null) { return { allowed: false, reason: "selection-invalid" }; }
     const projected = ledgerSpent(ledger) + reservedUsd;
     if (projected > CAP_USD) {
       return { allowed: false, reason: "cap-exceeded", projectedUsd: projected, reservedUsd };

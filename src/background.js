@@ -8,7 +8,8 @@ import { restoreTracker } from "./lib/restore.js";
 import { localOnlySettings, badgeFor, planBackgroundRefresh, appendReading, matchesTab, trackedPage, refreshPage } from "./lib/autoread.js";
 import { learnPattern, readWithFallback } from "./lib/fallback.js";
 import { validatePattern } from "./lib/regexcheck.js";
-import { budgetAllows, worstCaseCost, TRACE_MODEL, MAX_TIER_BODY_BYTES } from "./lib/trace.js";
+import { budgetAllows, worstCaseCost, MAX_BODY_BYTES } from "./lib/trace.js";
+import { validateSelection } from "./lib/selection.js";
 
 let storeUpdateQueue = Promise.resolve();
 function enqueueStoreUpdate(fn) {
@@ -27,7 +28,7 @@ async function updateTrackers(mutate) {
 }
 
 const TRACKERS_KEY = "trackers"; // [{id,label,urlPattern,selector,createdAt,history:[{ts,value,unit,raw,source}]}]
-const SETTINGS_KEY = "settings"; // {emberEnabled, allowPageText, apiBase, apiKey, maxSpendUsd}
+const SETTINGS_KEY = "settings"; // {emberEnabled, allowPageText, apiKey, maxSpendUsd, selection}
 const DEFAULT_MAX_SPEND_USD = 2; // hard cap approved by the user; editable on the options page
 const TRACE_KEY = "emberTrace"; // [traceEntry]
 
@@ -69,12 +70,14 @@ async function addTracker({ label, selector, anchor = null, url, pattern = null 
   });
 }
 
-// After training: if the Ember fallback is enabled, ask Muse Ember once for a
+// After training: if the AI fallback is enabled, ask the selected model once for a
 // deterministic extraction regex and keep it only if it reproduces the value
 // the user just clicked. Later reads then need no AI call.
 async function derivePattern(trackerId, trainingText) {
   const settings = await getStore(SETTINGS_KEY, {});
   if (!settings.emberEnabled || !settings.apiKey) return { ok: false, reason: "ember-disabled" };
+  const built = validateSelection(settings.selection);
+  if (!built.ok) return { ok: false, reason: built.reason };
   const trackers = await getStore(TRACKERS_KEY, []);
   const t = trackers.find((x) => x.id === trackerId);
   if (!t) return { ok: false, reason: "unknown-tracker" };
@@ -110,15 +113,21 @@ const withBudgetLock = (fn) => {
 // the AI budget is exhausted or unknown. A persisted reservation survives a
 // worker restart and counts at its bounded worst case, so a crashed call
 // fails closed instead of vanishing. Exported for tests.
-export async function reserveForSend({ bodyBytes, maxTokens }) {
+export async function reserveForSend({ bodyBytes, maxTokens, selection }) {
   return withBudgetLock(async () => {
     if (!Number.isFinite(bodyBytes) || bodyBytes <= 0 || !Number.isFinite(maxTokens) || maxTokens <= 0) {
       return { allowed: false, reason: "budget-request-invalid" };
     }
-    if (bodyBytes > MAX_TIER_BODY_BYTES) {
-      // Sanity cap on what we send, not a pricing guarantee: Meta documents
-      // no tokens-per-byte bound, so reservations price at the long-context
-      // rate regardless (see worstCaseCost in trace.js). Refuse, don't reprice.
+    // One validated selection per reservation: model, pricing, bounds and
+    // eligibility travel together from the call through settlement. Missing,
+    // stale or ineligible facts fail here, before any spend or HTTP.
+    const built = validateSelection(selection);
+    if (!built.ok) return { allowed: false, reason: built.reason };
+    const valid = built.selection;
+    if (bodyBytes > MAX_BODY_BYTES) {
+      // Sanity cap on what we send, not a pricing guarantee: byte counts
+      // cannot prove a token count, so reservations price at the selection's
+      // rates regardless (see worstCaseCost in trace.js). Refuse, don't reprice.
       return { allowed: false, reason: "budget-tier-bound-exceeded" };
     }
     const settings = await getStore(SETTINGS_KEY, {});
@@ -126,14 +135,15 @@ export async function reserveForSend({ bodyBytes, maxTokens }) {
     const trace = await getStore(TRACE_KEY, []);
     const check = budgetAllows(trace, cap); // invalid cap fails closed inside
     if (!check.allowed) return check;
-    const reservation = worstCaseCost({ maxTokens });
+    const reservation = worstCaseCost({ maxTokens, pricing: valid.pricing, maxInputTokens: valid.maxInputTokens });
+    if (reservation == null) return { allowed: false, reason: "selection-invalid" };
     if (check.spentUsd + reservation > cap) {
       return { allowed: false, reason: "budget-exceeded", budget: { ...check, reservation } };
     }
     const reservationId = crypto.randomUUID();
     trace.push({
       ts: new Date().toISOString(), reservationId, pending: true, reservedUsd: reservation,
-      model: TRACE_MODEL, ok: false, status: null, error: "reservation-pending",
+      model: valid.model, pricing: valid.pricing, ok: false, status: null, error: "reservation-pending",
       usageKnown: false, promptTokens: null, completionTokens: null, totalTokens: null, costUsd: null,
     });
     await setStore(TRACE_KEY, trace);

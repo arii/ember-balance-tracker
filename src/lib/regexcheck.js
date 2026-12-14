@@ -1,5 +1,5 @@
 // Safe handling of model-derived regex patterns.
-// Threat model: the pattern comes from Muse Ember (model output, could be wrong
+// Threat model: the pattern comes from the model (output, could be wrong
 // or weird); the input text comes from arbitrary web pages (untrusted). A
 // catastrophic-backtracking pattern plus hostile input could hang the tab's
 // service worker. There is no regex timeout in JS, so defense is by subset

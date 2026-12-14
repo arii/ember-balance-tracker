@@ -1,24 +1,22 @@
-// Muse Ember (Meta Model API) client. Optional fallback only.
+// AI fallback client. Optional fallback only.
 // The API key lives in chrome.storage.local (entered on the Options page),
 // is never bundled, and calls happen only when the user enabled the fallback
 // AND a deterministic read failed. Every call is trace-logged for the
 // hackathon's proof-of-usage requirement.
+//
+// The model, base URL and pricing NEVER live here: they arrive per call in
+// the validated selection (src/lib/selection.js). A call without one fails
+// closed before any HTTP happens.
 
 import { makeTraceEntry } from "../lib/trace.js";
 
-// Verified against dev.meta.ai docs (Nov 24, 2026): base URL, bearer key, model id.
-export const DEFAULT_API_BASE = "https://api.meta.ai/v1";
-export const DEFAULT_MODEL = "muse-ember-1.0";
-
 // Hard input cap: a sanity limit on request size (the background guard's
-// reservation is priced from the official context-window bound, not from
-// body bytes - Meta documents no tokens-per-byte ratio).
-// muse-ember-1.0 is a reasoning model whose completion_tokens include its
-// private reasoning, and whose DEFAULT reasoning_effort is "max" - first live
-// contact deliberated away the whole output cap and returned content: null
-// (finish_reason: "length"). These tasks are direct-answer lookups, for which
-// the docs prescribe "low" (dev.meta.ai/docs/reasoning). The remaining caps
-// are headroom for the answer plus light reasoning, not deliberation room.
+// reservation is priced from the selection's input bound, not from body
+// bytes - no provider documents a tokens-per-byte ratio).
+// Reasoning models may spend completion_tokens on private reasoning; these
+// tasks are direct-answer lookups, so reasoning effort stays "low" and the
+// remaining caps are headroom for the answer plus light reasoning, not
+// deliberation room.
 export const MAX_INPUT_CHARS = 4000;
 export const MAX_LABEL_CHARS = 200; // user-entered; capped so prompts stay bounded
 const capInput = (s) => (typeof s === "string" && s.length > MAX_INPUT_CHARS ? s.slice(0, MAX_INPUT_CHARS) : s);
@@ -58,12 +56,17 @@ const REGEX_PROMPT = (label, sampleText) => [
 // means no HTTP happens at all. On failure returns a reason + HTTP status
 // only: the error body is never read into the result, and the API key never
 // leaves the header.
-async function chat({ apiBase, apiKey, messages, maxTokens, preSend }) {
-  const body = JSON.stringify({ model: DEFAULT_MODEL, messages, max_tokens: maxTokens, temperature: 0, reasoning_effort: "low" });
+async function chat({ apiKey, selection, messages, maxTokens, preSend }) {
+  const model = selection?.model;
+  const apiBase = selection?.apiBase;
+  if (typeof model !== "string" || !model || typeof apiBase !== "string" || !apiBase) {
+    return { ok: false, reason: "invalid-selection", status: null, noRequest: true };
+  }
+  const body = JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0, reasoning_effort: "low" });
   const bodyBytes = new TextEncoder().encode(body).length;
   let reservationId = null;
   if (preSend) {
-    const gate = await preSend({ bodyBytes, maxTokens });
+    const gate = await preSend({ bodyBytes, maxTokens, selection });
     if (!gate.allowed) return { ok: false, reason: gate.reason || "budget-denied", status: null, budget: gate, noRequest: true };
     reservationId = gate.reservationId ?? null;
   }
@@ -84,37 +87,36 @@ async function chat({ apiBase, apiKey, messages, maxTokens, preSend }) {
 
 // A trace exists IFF a request was actually sent. Budget-denied calls carry
 // noRequest and produce no trace entry - they never reached the API.
-const traceFor = (label, r) =>
+const traceFor = (label, model, pricing, r) =>
   r.noRequest ? undefined : makeTraceEntry(r.ok
-    ? { label, model: DEFAULT_MODEL, usage: r.usage, reservationId: r.reservationId }
-    : { label, model: DEFAULT_MODEL, ok: false, status: r.status, error: r.reason, reservationId: r.reservationId });
+    ? { label, model, pricing, usage: r.usage, reservationId: r.reservationId }
+    : { label, model, pricing, ok: false, status: r.status, error: r.reason, reservationId: r.reservationId });
 
 /**
- * Training-time step (per the extension's click-to-train design): ask Muse
- * Ember once how to extract the amount, as a deterministic regex usable for
- * later reads without AI calls.
+ * Training-time step (per the extension's click-to-train design): ask the
+ * selected model once how to extract the amount, as a deterministic regex
+ * usable for later reads without AI calls.
  */
-// Output budget for the derive call. completion_tokens include private
-// reasoning even at reasoning_effort "low" (dev.meta.ai/docs/reasoning), and a
-// live call at 2000 returned no visible text (1998 reasoning tokens). 4000
-// leaves headroom for the short regex after light reasoning.
+// Output budget for the derive call. completion_tokens may include private
+// reasoning even at reasoning_effort "low" - 4000 leaves headroom for the
+// short regex after light reasoning.
 export const DERIVE_MAX_TOKENS = 4000;
 
-export async function deriveRegexWithEmber({ apiBase = DEFAULT_API_BASE, apiKey, label, sampleText, preSend }) {
+export async function deriveRegexWithEmber({ apiKey, selection, label, sampleText, preSend }) {
   if (!apiKey) return { ok: false, reason: "no-api-key" };
-  const r = await chat({ apiBase, apiKey, messages: REGEX_PROMPT(label, sampleText), maxTokens: 4000 /* = DERIVE_MAX_TOKENS, asserted in test */, preSend });
-  const trace = traceFor(label, r);
-  if (!r.ok) return { ok: false, reason: r.reason, trace };
+  const r = await chat({ apiKey, selection, messages: REGEX_PROMPT(label, sampleText), maxTokens: 4000 /* = DERIVE_MAX_TOKENS, asserted in test */, preSend });
+  const trace = traceFor(label, selection?.model ?? null, selection?.pricing ?? null, r);
+  if (!r.ok) return { ok: false, reason: r.reason, trace, ...(r.noRequest ? { noRequest: true } : {}) };
   const pattern = r.text.replace(/^`+|`+$/g, "").trim();
   if (!pattern) return { ok: false, reason: r.finishReason === "length" ? "model-empty-output-limit" : "model-empty", trace };
   return { ok: true, pattern, trace };
 }
 
-export async function findBalanceWithEmber({ apiBase = DEFAULT_API_BASE, apiKey, label, pageText, preSend }) {
+export async function findBalanceWithEmber({ apiKey, selection, label, pageText, preSend }) {
   if (!apiKey) return { ok: false, reason: "no-api-key" };
-  const r = await chat({ apiBase, apiKey, messages: PROMPT(label, pageText), maxTokens: 1000, preSend });
-  const trace = traceFor(label, r);
-  if (!r.ok) return { ok: false, reason: r.reason, trace };
+  const r = await chat({ apiKey, selection, messages: PROMPT(label, pageText), maxTokens: 1000, preSend });
+  const trace = traceFor(label, selection?.model ?? null, selection?.pricing ?? null, r);
+  if (!r.ok) return { ok: false, reason: r.reason, trace, ...(r.noRequest ? { noRequest: true } : {}) };
   if (!r.text || /^NONE\b/i.test(r.text)) return { ok: false, reason: "model-none", trace };
   return { ok: true, text: r.text, trace };
 }

@@ -221,7 +221,16 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     const paidTabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/paid")).id);
     const paid = await message({ type: "ebt:add-tracker", label: "Paid fallback fixture", selector: "#credits", url: paidPage.url() });
     await worker.evaluate(apiBase => chrome.storage.local.set({
-      settings: { apiBase, apiKey: "fixture-rejected", emberEnabled: true, allowPageText: true },
+      settings: {
+        apiKey: "fixture-rejected", emberEnabled: true, allowPageText: true,
+        selection: {
+          model: "test-model-a", apiBase,
+          pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
+          maxInputTokens: 500_000,
+          eligibility: { freeAvailable: false, paidAvailable: true },
+          retrievedAt: Date.now(),
+        },
+      },
     }), origin);
     const results = [];
     for (let i = 0; i < 8; i++) {

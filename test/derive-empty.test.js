@@ -2,6 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deriveRegexWithEmber, DERIVE_MAX_TOKENS } from "../src/ember/client.js";
 
+const SELECTION = {
+  model: "test-model-a",
+  apiBase: "https://api.example.test/v1",
+  pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
+  maxInputTokens: 500_000,
+  eligibility: { freeAvailable: false, paidAvailable: true },
+  retrievedAt: Date.now(),
+};
+
+
 function stubFetch(body) {
   const calls = [];
   const orig = globalThis.fetch;
@@ -15,7 +25,7 @@ function stubFetch(body) {
 test("empty content cut off at the output limit is reported distinctly, no retry", async () => {
   const s = stubFetch({ choices: [{ message: { content: null }, finish_reason: "length" }], usage: { prompt_tokens: 97, completion_tokens: 2000, total_tokens: 2097 } });
   try {
-    const r = await deriveRegexWithEmber({ apiKey: "k", label: "Balance", sampleText: "$100.05" });
+    const r = await deriveRegexWithEmber({ apiKey: "k", selection: SELECTION, label: "Balance", sampleText: "$100.05" });
     assert.equal(r.ok, false);
     assert.equal(r.reason, "model-empty-output-limit");
     assert.ok(r.trace && r.trace.ok === true, "usage still traced");
@@ -28,7 +38,7 @@ test("empty content cut off at the output limit is reported distinctly, no retry
 test("empty content with a normal stop is model-empty", async () => {
   const s = stubFetch({ choices: [{ message: { content: "  " }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 } });
   try {
-    const r = await deriveRegexWithEmber({ apiKey: "k", label: "Balance", sampleText: "$100.05" });
+    const r = await deriveRegexWithEmber({ apiKey: "k", selection: SELECTION, label: "Balance", sampleText: "$100.05" });
     assert.equal(r.reason, "model-empty");
   } finally { s.restore(); }
 });

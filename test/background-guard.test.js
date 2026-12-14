@@ -19,6 +19,18 @@ before(async () => {
   ({ reserveForSend, settleReservation } = await import("../src/background.js"));
 });
 
+// Neutral fixture selection: not any provider's real model or rates.
+const SELECTION = {
+  model: "test-model-a",
+  apiBase: "https://api.example.test/v1",
+  pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
+  maxInputTokens: 500_000,
+  eligibility: { freeAvailable: false, paidAvailable: true },
+  retrievedAt: Date.now(),
+};
+// Worst case for maxTokens=1000: 0.5M input * 0.40 + 1000 out * 2.0/M.
+const RESERVE_1000 = 0.5 * 0.4 + (1000 / 1e6) * 2.0; // 0.202
+
 const reset = (settings = { maxSpendUsd: 1 }) => {
   store.settings = settings;
   store.emberTrace = [];
@@ -26,14 +38,15 @@ const reset = (settings = { maxSpendUsd: 1 }) => {
 
 test("reservation persists before send and settles into the actual usage record", async () => {
   reset();
-  const g = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000 });
+  const g = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION });
   assert.equal(g.allowed, true);
   assert.equal(store.emberTrace.length, 1);
   assert.equal(store.emberTrace[0].pending, true);
-  // Provable bound: 1,048,576-token context window + 1000 output cap, both at
-  // long-context rates (0.30 in / 1.50 out per Mtok) - no byte assumptions.
-  assert.equal(store.emberTrace[0].reservedUsd, 0.3160728);
-  await settleReservation({ trace: { ts: new Date().toISOString(), reservationId: g.reservationId, model: "muse-ember-1.0", ok: true, usageKnown: true, promptTokens: 72, completionTokens: 130, totalTokens: 202, costUsd: 0.000072 } }, { trackerId: "t1" });
+  // Provable bound: the selection's full input bound at its input rate plus
+  // the output cap at its output rate - no byte assumptions.
+  assert.equal(store.emberTrace[0].reservedUsd, RESERVE_1000);
+  assert.equal(store.emberTrace[0].model, "test-model-a", "reservation names the selected model");
+  await settleReservation({ trace: { ts: new Date().toISOString(), reservationId: g.reservationId, model: "test-model-a", usageKnown: true, promptTokens: 72, completionTokens: 130, totalTokens: 202, costUsd: 0.000072 } }, { trackerId: "t1" });
   assert.equal(store.emberTrace.length, 1, "settle replaces, never duplicates");
   assert.equal(store.emberTrace[0].pending, undefined);
   assert.equal(store.emberTrace[0].costUsd, 0.000072);
@@ -41,10 +54,10 @@ test("reservation persists before send and settles into the actual usage record"
 });
 
 test("concurrent reserves are serialized: only what fits gets through", async () => {
-  reset({ maxSpendUsd: 0.5 }); // fits one 0.3160728 reservation, not two
+  reset({ maxSpendUsd: 0.3 }); // fits one 0.202 reservation, not two
   const [a, b] = await Promise.all([
-    reserveForSend({ bodyBytes: 2000, maxTokens: 1000 }),
-    reserveForSend({ bodyBytes: 2000, maxTokens: 1000 }),
+    reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION }),
+    reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION }),
   ]);
   const allowed = [a, b].filter((x) => x.allowed);
   assert.equal(allowed.length, 1, `exactly one reservation fits the cap, got ${JSON.stringify([a, b])}`);
@@ -54,31 +67,49 @@ test("concurrent reserves are serialized: only what fits gets through", async ()
 });
 
 test("a pending reservation from a crashed worker still spends its worst case", async () => {
-  reset({ maxSpendUsd: 0.5 });
-  const g = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000 });
+  reset({ maxSpendUsd: 0.3 }); // fits one 0.202 reservation, not two
+  const g = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION });
   assert.equal(g.allowed, true);
   // Simulate worker death: no settle. A fresh reserve must count the stale one.
-  const next = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000 });
+  const next = await reserveForSend({ bodyBytes: 2000, maxTokens: 1000, selection: SELECTION });
   assert.equal(next.allowed, false);
   assert.equal(next.reason, "budget-exceeded");
 });
 
-test("invalid cap, invalid request shape, and tier breach all fail closed", async () => {
+test("invalid cap, invalid request shape, tier breach and missing selection all fail closed", async () => {
   reset({ maxSpendUsd: -3 });
-  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10 })).reason, "budget-cap-invalid");
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: SELECTION })).reason, "budget-cap-invalid");
   reset({ maxSpendUsd: "junk" });
-  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10 })).reason, "budget-cap-invalid");
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: SELECTION })).reason, "budget-cap-invalid");
   reset({ maxSpendUsd: 0.01 });
-  assert.equal((await reserveForSend({ bodyBytes: NaN, maxTokens: 10 })).reason, "budget-request-invalid");
-  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 0 })).reason, "budget-request-invalid");
-  assert.equal((await reserveForSend({ bodyBytes: 200001, maxTokens: 10 })).reason, "budget-tier-bound-exceeded");
+  assert.equal((await reserveForSend({ bodyBytes: NaN, maxTokens: 10, selection: SELECTION })).reason, "budget-request-invalid");
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 0, selection: SELECTION })).reason, "budget-request-invalid");
+  assert.equal((await reserveForSend({ bodyBytes: 200001, maxTokens: 10, selection: SELECTION })).reason, "budget-tier-bound-exceeded");
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: undefined })).reason, "selection-missing");
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: { ...SELECTION, model: "" } })).reason, "selection-invalid");
   assert.equal(store.emberTrace.length, 0, "no reservations written by denied gates");
+});
+
+test("stale and ineligible selections block with no reservation written", async () => {
+  reset({ maxSpendUsd: 100 });
+  const stale = { ...SELECTION, retrievedAt: Date.now() - 8 * 24 * 3600 * 1000 };
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: stale })).reason, "selection-stale");
+  const ineligible = { ...SELECTION, eligibility: { freeAvailable: false, paidAvailable: false } };
+  assert.equal((await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: ineligible })).reason, "selection-ineligible");
+  assert.equal(store.emberTrace.length, 0);
+});
+
+test("an eligible paid-only selection is not excluded for not being free", async () => {
+  reset({ maxSpendUsd: 100 });
+  const paidOnly = { ...SELECTION, eligibility: { freeAvailable: false, paidAvailable: true } };
+  const g = await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: paidOnly });
+  assert.equal(g.allowed, true, `paid credit must be usable, got ${JSON.stringify(g)}`);
 });
 
 test("unknown-cost history blocks further spend until resolved", async () => {
   reset({ maxSpendUsd: 100 });
   store.emberTrace = [{ ts: new Date().toISOString(), ok: false, status: 500, error: "http-500", usageKnown: false, costUsd: null }];
-  const g = await reserveForSend({ bodyBytes: 100, maxTokens: 10 });
+  const g = await reserveForSend({ bodyBytes: 100, maxTokens: 10, selection: SELECTION });
   assert.equal(g.allowed, false);
   assert.equal(g.reason, "budget-cost-unknown");
 });
