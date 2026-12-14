@@ -1,44 +1,57 @@
-# Ember Balance Tracker - test it on your machine
+# Extension staging and release
 
-## What this is
-Chrome MV3 extension. Teach it where a balance sits on any page ("Start training"),
-then read it on demand for free via a learned regex. The Muse Ember (Meta Model API)
-fallback is OFF by default and needs your API key.
+This is a local, unpacked Chrome release candidate. It does not publish a store listing or public demo. Developer tooling and local demo instructions are in the [README](README.md).
 
-## Set up (5 min)
-1. git clone https://github.com/arii/ember-balance-tracker && cd ember-balance-tracker
-2. npm install
-3. npm test        # unit: expect 516 passed / 0 failed
-4. npm run e2e     # real Chrome via puppeteer: expect 9 passed, screenshots in test/artifacts/
-   # If puppeteer's bundled Chrome isn't downloaded, point at system Chrome:
-   # PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome npm run e2e
+## Package a clean revision
 
-## Try the extension itself
-1. chrome://extensions -> Developer mode -> Load unpacked -> pick the repo folder
-2. npm run demo    # serves a mock billing page
-3. Open the demo page, click the toolbar icon (puzzle menu, then Ember Balance Tracker; this click grants access to the tab), type a label, click "Start training", then click the $ amount on the page. Checked with real toolbar clicks on the demo page only, not a real billing site or live Ember.
-4. Days-later flow: open the popup or click Refresh - instant, no API call
-5. Try demo/redesigned.html (honest "can't find it - refresh or re-teach") and
-   demo/ambiguous.html (only your labeled element is read)
+From a clean checkout at the candidate commit, with Git and unzip available:
 
-## Optional: Ember fallback (your Meta key, your calls)
-- Settings page: enable Ember, paste your Meta Model API key (stored in chrome.storage.local
-  only), optionally allow page-text fallback (separate consent)
-- Successful API responses with usage are logged to the trace (model, tokens, cost) - that JSON
-  export can support the hackathon proof-of-usage artifact after real calls
+```sh
+test -z "$(git status --porcelain)" &&
+revision="$(git rev-parse HEAD)" &&
+archive="../ember-balance-tracker-$revision.zip" &&
+git archive --format=zip --output="$archive" "$revision" manifest.json src NOTICE &&
+unzip -l "$archive"
+```
 
-## Readiness gaps (honest)
-- Regex derivation against the real muse-ember-1.0 was reported passing in development test reports on 2026-11-24 and 2026-11-26 (trace not checked in, not re-verified). Quality across many sites is not measured; the checked-in tests use a mock.
-  First live derive may need prompt tuning.
-- Meta API request/response shape is from public docs, not a live call.
-- The extension pins the model client-side and enforces a $2 default spend cap before sending AI requests.
-  Pending requests reserve budget without counting as settled spend. Vendor-side key restrictions were not verified.
-- Repo has no LICENSE for your own code yet - your call (MIT is common for hackathons).
-- Submission needs the public repo (done) + the prompt/token trace (format ready,
-  needs real runs).
+There is no compile step. Chrome needs `manifest.json` at the extracted root, with `src/` beside it. The archive includes the historical `NOTICE`; it excludes tests, demo files, dependencies, local settings and credentials. If the maintainer adds a project license, include it and any required notices in the reviewed package. Record the commit, manifest version and SHA-256 checksum (`sha256sum "$archive"` on Linux).
 
-## Refresh visibility (build 2026-11-28-c)
-1. Track a balance, wait over 5 minutes (or age the reading), then switch to that tab: the toolbar icon shows a badge and its tooltip says the balance may be out of date.
-2. Open the popup: Refresh is a visible button on the row, not inside More. Click it: the value updates, the meta line says "just now" and the badge clears.
-3. Make the read fail (remove the element): the row shows "Out of date: last good read X ago.", with the old value dimmed. It must never look fresh.
-4. Track balances on two sites, open both, and click Refresh all on one: only that site's balance says refreshed; the other says not refreshed with the reason, and an unopened site says its page is not open.
+## Stage the archive before release
+
+Extract that exact archive to a fresh directory. Start Chrome with a new profile, not a personal or existing extension profile. Load the extracted directory using the [quick start](README.md#chrome-extension-quick-start) and use only synthetic balances. Do not enter or import a key.
+
+| Check | Expected result |
+| --- | --- |
+| Install and first open | The popup opens, has no trackers, and shows **Ember AI: off**. No site access was granted at install. |
+| Track and refresh | On the mock billing page, train on **$100.05** and verify the popup records it. Change the fixture balance and refresh on its tab; confirm the new value. |
+| Denied access and sign-in | On a synthetic HTTPS tracker, decline site access when prompted and confirm background refresh does not read it. With access granted, make the fixture require sign-in; confirm **Sign in required**, **Open page**, and the last good value retained. |
+| Unknown or stale | A tracker without a successful read must not display a confirmed zero. Remove the trained number from the fixture and refresh; the last good value must be clearly marked out of date. |
+| Re-track recovery | Move the balance on the fixture, open **More → Re-track**, and pick the new number. Refresh; the new reading must show on the same tracker with history retained. |
+
+The existing real Chromium suites can use the extracted artifact via `EBT_EXTENSION_DIR` after the README's developer setup:
+
+```sh
+export EBT_EXTENSION_DIR="/absolute/path/to/extracted-extension"
+npm run e2e:mv3
+browser="$(node -p 'require("playwright").chromium.executablePath()')"
+PUPPETEER_EXECUTABLE_PATH="$browser" npm run e2e
+unset EBT_EXTENSION_DIR
+```
+
+The MV3 suite opens fresh profiles. Its HTTPS scenario copies the extracted files and grants only fixture hosts in the copy because headless Chromium cannot accept Chrome's native permission prompt. The suite checks that an unapproved origin is not read. The native **Allow** / denial dialog remains a manual release check in Chrome. Verify the separate web dashboard with synthetic data only; it is not part of the extension archive.
+
+**Rollback:** keep the last verified archive and checksum alongside the candidate. If staging fails, stop distribution and load the last known-good extracted archive in a separate fresh profile. Recheck onboarding and refresh there. Do not uninstall over a user's existing profile to roll back: removal can delete extension-local tracker data. In-place storage migration and rollback on a used profile are not verified.
+
+## Release checklist
+
+- [ ] Release reviewer records commit, manifest version, archive checksum, Chrome version, and fresh-profile staging results. Retain the tested artifact and previous known-good artifact.
+- [ ] Repository owner (Ariel Anders, `@arii`) confirms the project license and rights to distribute all bundled files. There is no project LICENSE in this checkout; `NOTICE` covers historical third-party material only.
+- [ ] Repository owner chooses the distribution channel and names the publisher and support owner before distributing. No store or public demo publication is part of this issue.
+- [ ] Release reviewer confirms the permission and privacy instructions match the manifest and app, and the GitHub Issues support path is usable.
+- [ ] Publish no live-site, provider, or TwT compatibility claim without separately authorized evidence. If there is none, mark the result **not verified**.
+
+## Opt-in live smoke (outside CI)
+
+1. Get explicit authorization **from the account owner** for the site and profile, and for any data that could be sent to a provider. Start with AI off. Using the staged build, sign in on the approved site; train, refresh and re-track. If you test expiry or access denial, use a disposable profile and do not disrupt a working session.
+2. For API smoke, get separately authorized credentials and spend approval. Verify the exact endpoint, model, token rates, maximum input budget, account eligibility and cap before making calls. Use the repository's `scripts/live-meta-test.mjs` on synthetic text only. Supply `EMBER_TEST_KEY` privately in the environment, with explicit `EMBER_TEST_CAP_USD`, `EMBER_TEST_MODEL`, `EMBER_TEST_API_BASE`, `EMBER_TEST_PRICE_PROMPT_PER_1M`, `EMBER_TEST_PRICE_COMPLETION_PER_1M`, `EMBER_TEST_MAX_INPUT_TOKENS`, `EMBER_TEST_FREE_AVAILABLE` and `EMBER_TEST_PAID_AVAILABLE`. Set both eligibility flags deliberately (`1` allowed, `0` not allowed). Run `node scripts/live-meta-test.mjs` once from the checkout with the persistent ledger intact; do not reset the ledger or retry by raising the cap. Skip if the key, limits, or rates cannot be verified.
+3. The script checks the real API client, not the Chrome Options experience. To claim the latter, separately approve a cap covering the extension calls too, set a hard cap in Options, and test with an authorized fixture and the matching endpoint/model. Keep full-page fallback off unless separately consented. Record pass/fail, build, browser, endpoint/model, capped and observed spend, and sanitized evidence. Remove the key or discard the test profile when done; never publish account details, keys, page text, or a raw trace.
