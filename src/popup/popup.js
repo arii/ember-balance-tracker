@@ -178,7 +178,7 @@ async function render() {
     tagsIn.setAttribute("aria-label", `Tags for ${t.label}`);
     const expIn = document.createElement("input");
     expIn.type = "date"; expIn.className = "total-in"; expIn.value = t.expires || "";
-    expIn.title = "Optional: the day this balance expires";
+    expIn.title = "Optional: the last usable day (UTC)";
     expIn.setAttribute("aria-label", `Expiry date for ${t.label}`);
     const metaBtn = document.createElement("button");
     metaBtn.className = "secondary";
