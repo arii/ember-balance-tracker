@@ -42,9 +42,28 @@
     <p class="note" id="selection-age"></p>
     <label for="apiKey">API key (stored only in this browser)</label>
     <input id="apiKey" type="password" autocomplete="off" />
-    <label for="maxSpend">Hard spend cap (USD). No Ember call is made at or over this total.</label>
+    <label for="maxSpend">Hard spend cap (USD). No AI call is made at or over this total.</label>
     <input id="maxSpend" type="text" inputmode="decimal" placeholder="2" />
     <button id="save" type="button">Save</button><span id="saved"></span>
+
+    <h2>Credit grants (manual attestations)</h2>
+    <p class="note">
+      Optional list of usable credit pools, recorded by you from your provider
+      account. Shown read-only in the popup with expiry and last sync; never
+      sent anywhere, never used to authorize spend.
+    </p>
+    <ul id="grant-list"></ul>
+    <div id="grant-form">
+      <label for="grant-label">Label</label>
+      <input id="grant-label" type="text" maxlength="60" placeholder="e.g. Promo credits" />
+      <label for="grant-amount">Remaining amount (native units, no conversion)</label>
+      <input id="grant-amount" type="text" inputmode="decimal" placeholder="100" />
+      <label for="grant-unit">Unit, exactly as the provider states it</label>
+      <input id="grant-unit" type="text" maxlength="20" placeholder="USD" />
+      <label for="grant-expiry">Expiry (optional; leave blank if the provider states none)</label>
+      <input id="grant-expiry" type="date" />
+      <button id="grant-add" type="button" class="secondary">Add grant</button>
+    </div>
 
     <h2>Usage trace</h2>
     <p class="note" id="trace-summary">No AI calls yet.</p>

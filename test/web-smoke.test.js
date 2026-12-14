@@ -127,8 +127,9 @@ test("web dashboard smoke: seed, teach on ambiguous fixture, read back, refuse o
     // 5. Export JSON includes the taught tracker, its history, and lastFailure.
     const exportedRaw = await app.exportJson();
     const exported = JSON.parse(exportedRaw);
-    assert.equal(exported.version, 1);
+    assert.equal(exported.version, 2);
     assert.ok(exported.exportedAt);
+    assert.deepEqual(exported.grants, [], "fixture dashboard exports no user grants");
     const exportedTracker = exported.trackers.find((t) => t.id === teachResult.tracker.id);
     assert.ok(exportedTracker);
     assert.equal(exportedTracker.history.length, 2);
