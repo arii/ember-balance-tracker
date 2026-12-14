@@ -178,7 +178,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: true, text: pageTextSample(msg.maxChars) });
         break;
       case "ebt:trained":
-        toast(`Now tracking \"${msg.label}\".` + (msg.pattern ? " Learned an extraction rule." : ""));
+        toast(`Now tracking "${msg.label}".`);
         sendResponse({ ok: true });
         break;
       default:

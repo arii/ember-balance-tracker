@@ -83,7 +83,10 @@ async function derivePattern(trackerId, trainingText) {
   const trackers = await getStore(TRACKERS_KEY, []);
   const t = trackers.find((x) => x.id === trackerId);
   if (!t) return { ok: false, reason: "unknown-tracker" };
-  const learned = await learnPattern({ settings, label: t.label, trainingText, preSend: reserveForSend });
+  const learned = await learnPattern({
+    settings, label: t.label, trainingText,
+    preSend: request => reserveForSend(request, { trackerId, purpose: "derive-regex" }),
+  });
   await settleReservation(learned, { trackerId, purpose: "derive-regex" });
   // Keep the outcome visible in the popup instead of failing silently.
   const result = learned.ok
@@ -108,14 +111,26 @@ const withBudgetLock = (fn) => {
   return run;
 };
 
+// A new worker owns no in-flight requests. Never replay or assume zero spend
+// for a predecessor's reservation: the server may have finished the request.
+const budgetReady = withBudgetLock(async () => {
+  const trace = await getStore(TRACE_KEY, []);
+  if (!trace.some(entry => entry.pending)) return;
+  await setStore(TRACE_KEY, trace.map(entry => entry.pending ? {
+    ...entry, pending: false, ok: false, error: "reservation-interrupted",
+    usageKnown: false, promptTokens: null, completionTokens: null, totalTokens: null, costUsd: null,
+  } : entry));
+});
+budgetReady.catch(() => console.error("Could not reconcile Ember AI reservations."));
+
 // Budget gate for the ACTUAL model HTTP path only. The client serializes the
 // exact request body first and calls this with its real UTF-8 byte count and
 // output cap, before fetch; a denial means no request is sent. Deterministic
 // DOM/pattern reads never reach this gate and keep working at zero cost when
 // the AI budget is exhausted or unknown. A persisted reservation survives a
-// worker restart and counts at its bounded worst case, so a crashed call
-// fails closed instead of vanishing. Exported for tests.
-export async function reserveForSend({ bodyBytes, maxTokens, selection }) {
+// worker restart and becomes an unknown-cost outcome. Exported for tests.
+export async function reserveForSend({ bodyBytes, maxTokens, selection }, { trackerId, purpose } = {}) {
+  await budgetReady;
   return withBudgetLock(async () => {
     if (!Number.isFinite(bodyBytes) || bodyBytes <= 0 || !Number.isFinite(maxTokens) || maxTokens <= 0) {
       return { allowed: false, reason: "budget-request-invalid" };
@@ -145,6 +160,7 @@ export async function reserveForSend({ bodyBytes, maxTokens, selection }) {
     const reservationId = crypto.randomUUID();
     trace.push({
       ts: new Date().toISOString(), reservationId, pending: true, reservedUsd: reservation,
+      trackerId, purpose,
       model: valid.model, pricing: valid.pricing, ok: false, status: null, error: "reservation-pending",
       usageKnown: false, promptTokens: null, completionTokens: null, totalTokens: null, costUsd: null,
     });
@@ -163,7 +179,7 @@ export async function settleReservation(result, extra = {}) {
     const trace = await getStore(TRACE_KEY, []);
     const idx = trace.findIndex((e) => e.pending && e.reservationId === result.trace.reservationId);
     const entry = { ...result.trace, ...extra };
-    if (idx >= 0) trace[idx] = entry; else trace.push(entry);
+    if (idx >= 0) trace[idx] = { ...entry, reservedUsd: trace[idx].reservedUsd }; else trace.push(entry);
     await setStore(TRACE_KEY, trace);
   });
 }
@@ -425,7 +441,7 @@ async function readTracker(trackerId, tabId, auto = false, background = false, w
       pattern: t.pattern,
       settings,
       label: t.label,
-      preSend: reserveForSend,
+      preSend: request => reserveForSend(request, { trackerId, purpose: "read-balance" }),
       lastUnit: [...(t.history || [])].reverse().find((h) => h && h.unit)?.unit ?? null,
       getPageText: async () => {
         if (pageText === undefined) {
@@ -438,7 +454,7 @@ async function readTracker(trackerId, tabId, auto = false, background = false, w
         return pageText;
       },
     });
-    await settleReservation(result, { trackerId });
+    await settleReservation(result, { trackerId, purpose: "read-balance" });
     if (!result.ok) {
       await recordFailure(trackerId, result.reason || "read-failed");
       return result;
@@ -601,20 +617,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             delete existing.emberStatus;
             return false;
           });
-          let derivation = null;
           await recordReading(tracker.id, {
             value: parsed.value, unit: parsed.unit,
             raw: msg.picked.text, source: "retrain",
             verified: !!tracker.anchor, healed: false,
           });
-          if (!canReusePattern) {
-            derivation = await derivePattern(tracker.id, msg.picked.text);
-          }
+          sendResponse({ ok: true, trackerId: tracker.id });
           await chrome.tabs.sendMessage(pending.tabId, {
-            type: "ebt:trained", label: pending.label, pattern: derivation && derivation.ok ? derivation.pattern : null,
+            type: "ebt:trained", label: pending.label,
           }, { frameId: 0 }).catch(() => {});
           await chrome.tabs.sendMessage(pending.tabId, { type: "ebt:cancel-training" }).catch(() => {});
-          sendResponse({ ok: true, trackerId: tracker.id });
+          if (!canReusePattern) await derivePattern(tracker.id, msg.picked.text);
         } else {
           const tracker = await addTracker({ label: pending.label, selector: msg.picked.selector, anchor: msg.picked.anchor || null, url: msg.picked.url },
             anchorUnit);
@@ -622,12 +635,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             value: parsed.value, unit: parsed.unit,
             raw: msg.picked.text, source: "training",
           });
-          const derivation = await derivePattern(tracker.id, msg.picked.text);
+          sendResponse({ ok: true, trackerId: tracker.id });
           await chrome.tabs.sendMessage(pending.tabId, {
-            type: "ebt:trained", label: pending.label, pattern: derivation.ok ? derivation.pattern : null,
+            type: "ebt:trained", label: pending.label,
           }, { frameId: 0 }).catch(() => {});
           await chrome.tabs.sendMessage(pending.tabId, { type: "ebt:cancel-training" }).catch(() => {});
-          sendResponse({ ok: true, trackerId: tracker.id });
+          await derivePattern(tracker.id, msg.picked.text);
         }
         break;
       }
@@ -731,6 +744,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse(await derivePattern(msg.id, msg.trainingText));
         break;
       case "ebt:trace":
+        await budgetReady;
         sendResponse({ ok: true, trace: await getStore(TRACE_KEY, []) });
         break;
       default:

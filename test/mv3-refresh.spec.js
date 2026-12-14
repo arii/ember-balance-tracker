@@ -55,6 +55,110 @@ test("real MV3 popup separates expired and exhausted credits from uncertain read
   }
 });
 
+for (const outcome of ["transport-timeout", "reservation-interrupted"]) {
+  test(`real MV3 keeps local training after ${outcome} and never replays unknown spend`, async () => {
+    test.setTimeout(30_000);
+    const artifacts = join(root, "test", "artifacts");
+    await mkdir(artifacts, { recursive: true });
+    const dir = await mkdtemp(join(artifacts, "recovery-"));
+    const keyPath = join(dir, "key.pem");
+    const certPath = join(dir, "cert.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+      "-keyout", keyPath, "-out", certPath, "-days", "1"], { stdio: "ignore" });
+    let amount = 50;
+    let requests = 0;
+    let closed = false;
+    const server = createServer({ key: await readFile(keyPath), cert: await readFile(certPath) }, (req, res) => {
+      if (req.url === "/chat/completions" && req.method === "POST") {
+        requests++;
+        res.on("close", () => { closed = true; });
+        if (outcome === "transport-timeout") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.write('{"choices":');
+        }
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html" }).end(`<h1>Credits</h1><strong id="credits">$${amount}</strong>`);
+    });
+
+    let context;
+    try {
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const origin = "https://127.0.0.1:" + server.address().port;
+      const unpacked = join(dir, "extension");
+      await cp(join(extensionDir, "src"), join(unpacked, "src"), { recursive: true });
+      const manifest = JSON.parse(await readFile(join(extensionDir, "manifest.json"), "utf8"));
+      manifest.host_permissions = [origin + "/*"];
+      await writeFile(join(unpacked, "manifest.json"), JSON.stringify(manifest));
+      context = await chromium.launchPersistentContext("", {
+        channel: "chromium",
+        ignoreHTTPSErrors: true,
+        args: ["--ignore-certificate-errors", "--load-extension=" + unpacked, "--disable-extensions-except=" + unpacked],
+      });
+      const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+      const options = await context.newPage();
+      await options.goto(new URL("/src/options/options.html", worker.url()).href);
+      await options.locator("#enabled").check();
+      await options.locator("#model").fill("test-model");
+      await options.locator("#promptPer1m").fill("0.4");
+      await options.locator("#completionPer1m").fill("2");
+      await options.locator("#maxInputTokens").fill("500000");
+      await options.locator("#paidAvailable").check();
+      await options.locator("#apiKey").fill("fixture-only-credential");
+      await options.locator("#apiBase").fill(origin);
+      await options.locator("#save").click();
+      await expect(options.locator("#credential-note")).toHaveText(`A key is saved for ${origin}.`);
+
+      const page = await context.newPage();
+      await page.goto(origin);
+      const tabId = await options.evaluate(async (url) => (await chrome.tabs.query({})).find(tab => tab.url === url).id, page.url());
+      const send = msg => options.evaluate(msg => chrome.runtime.sendMessage(msg), msg);
+      const trace = async () => (await send({ type: "ebt:trace" })).trace;
+      expect(await send({ type: "ebt:arm-training", tabId, label: "Credits" })).toMatchObject({ ok: true });
+      await page.locator("#credits").click();
+      await expect(page.locator("#ebt-toast")).toHaveText('Now tracking "Credits".');
+      await expect.poll(() => requests).toBe(1);
+      const [tracker] = (await send({ type: "ebt:list" })).trackers;
+      expect(tracker.history).toEqual([expect.objectContaining({ value: 50, source: "training" })]);
+      const [pending] = await trace();
+      expect(pending).toMatchObject({ pending: true, trackerId: tracker.id, purpose: "derive-regex" });
+      expect(closed).toBe(false);
+
+      if (outcome === "reservation-interrupted") {
+        const cdp = await context.newCDPSession(options);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+      }
+      await expect.poll(trace, { timeout: 13_000 }).toMatchObject([{
+        reservationId: pending.reservationId, reservedUsd: pending.reservedUsd, error: outcome,
+        trackerId: tracker.id, purpose: "derive-regex", ok: false, usageKnown: false, costUsd: null,
+        status: outcome === "transport-timeout" ? 200 : null,
+      }]);
+      expect((await trace())[0].pending).not.toBe(true);
+      await expect.poll(() => closed).toBe(true);
+      expect(await send({ type: "ebt:derive-pattern", id: tracker.id, trainingText: "$50" }))
+        .toMatchObject({ ok: false, reason: "budget-cost-unknown" });
+      amount = 42;
+      await page.reload();
+      expect(await send({ type: "ebt:read-tracker", id: tracker.id, tabId })).toMatchObject({
+        ok: true, source: "dom", parsed: { value: 42 },
+      });
+      await options.reload();
+      await expect(options.locator("#trace-summary")).toContainText("AI requests paused; local reads still work.");
+      expect(requests).toBe(1);
+      expect(await trace()).toHaveLength(1);
+    } finally {
+      await context?.close();
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
 test("real MV3 refresh uses the browser session, reports failures, and closes its tab", async () => {
   test.setTimeout(60_000);
   const artifacts = join(root, "test", "artifacts");

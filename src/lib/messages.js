@@ -3,6 +3,8 @@ export function describeReadFailure(reason, label) {
   if (reason === "permission-required") return "Site access is not approved. Use Refresh all to allow it.";
   if (reason === "page-load-failed") return "Could not load the tracked page.";
   if (reason === "origin-changed") return "This tab left the tracked site. Open the tracked page and try again.";
+  if (reason === "transport-timeout") return "The AI request timed out. Check the usage trace in Settings; local reads still work.";
+  if (reason === "budget-cost-unknown") return "AI requests are paused because earlier usage could not be verified. Check the usage trace in Settings; local reads still work.";
   const displayLabel =
     typeof label === "string" && label.length > 0 ? label : "this balance";
 

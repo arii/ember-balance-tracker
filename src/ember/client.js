@@ -20,6 +20,7 @@ import { boundApiBase } from "../lib/api-destination.js";
 // deliberation room.
 export const MAX_INPUT_CHARS = 4000;
 export const MAX_LABEL_CHARS = 200; // user-entered; capped so prompts stay bounded
+const REQUEST_DEADLINE_MS = 10_000;
 const capInput = (s) => (typeof s === "string" && s.length > MAX_INPUT_CHARS ? s.slice(0, MAX_INPUT_CHARS) : s);
 const capLabel = (s) => (typeof s === "string" && s.length > MAX_LABEL_CHARS ? s.slice(0, MAX_LABEL_CHARS) : s);
 
@@ -72,6 +73,7 @@ async function chat({ apiKey, credentialBase, selection, messages, maxTokens, pr
     if (!gate.allowed) return { ok: false, reason: gate.reason || "budget-denied", status: null, budget: gate, noRequest: true };
     reservationId = gate.reservationId ?? null;
   }
+  const signal = AbortSignal.timeout(REQUEST_DEADLINE_MS);
   let res;
   try {
     res = await fetch(`${apiBase}/chat/completions`, {
@@ -79,11 +81,12 @@ async function chat({ apiKey, credentialBase, selection, messages, maxTokens, pr
       credentials: "omit",
       redirect: "error",
       referrerPolicy: "no-referrer",
+      signal,
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
       body,
     });
   } catch {
-    return { ok: false, reason: "network-error", status: null, reservationId };
+    return { ok: false, reason: signal.aborted ? "transport-timeout" : "network-error", status: null, reservationId };
   }
   if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, reservationId };
   try {
@@ -91,11 +94,11 @@ async function chat({ apiKey, credentialBase, selection, messages, maxTokens, pr
     const choice = data?.choices?.[0];
     const content = choice?.message?.content;
     if (!choice?.message || (content != null && (typeof content !== "string" || content.includes(apiKey)))) {
-      return { ok: false, reason: "bad-response", status: res.status, reservationId };
+      return { ok: false, reason: "bad-response", status: res.status, usage: data?.usage, reservationId };
     }
     return { ok: true, text: content?.trim() || "", finishReason: choice.finish_reason ?? null, usage: data.usage, reservationId };
   } catch {
-    return { ok: false, reason: "bad-response", status: res.status, reservationId };
+    return { ok: false, reason: signal.aborted ? "transport-timeout" : "bad-response", status: res.status, reservationId };
   }
 }
 
@@ -104,7 +107,7 @@ async function chat({ apiKey, credentialBase, selection, messages, maxTokens, pr
 const traceFor = (label, model, pricing, r) =>
   r.noRequest ? undefined : makeTraceEntry(r.ok
     ? { label, model, pricing, usage: r.usage, reservationId: r.reservationId }
-    : { label, model, pricing, ok: false, status: r.status, error: r.reason, reservationId: r.reservationId });
+    : { label, model, pricing, usage: r.usage, ok: false, status: r.status, error: r.reason, reservationId: r.reservationId });
 
 /**
  * Training-time step (per the extension's click-to-train design): ask the

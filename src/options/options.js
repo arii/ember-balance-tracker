@@ -48,7 +48,8 @@ async function load() {
     ? `${s.calls} AI calls (${s.failedCalls} failed) · ${s.totalTokens} tokens · ${s.costUsd == null ? "cost unknown (usage missing)" : `≈ $${s.costUsd.toFixed(6)} of your $${capForDisplay} cap`}`
     : "No AI calls yet.";
   const pending = s.pendingReservations ? ` · ${s.pendingReservations} pending against the cap (not settled spend)` : "";
-  document.querySelector("#trace-summary").textContent = settled + pending;
+  const paused = s.usageIncomplete ? " · AI requests paused; local reads still work. Export the trace to review." : "";
+  document.querySelector("#trace-summary").textContent = settled + pending + paused;
 }
 
 document.querySelector("#save").addEventListener("click", async () => {
