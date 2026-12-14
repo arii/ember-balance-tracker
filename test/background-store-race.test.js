@@ -126,7 +126,14 @@ test("derivePattern race with add-tracker preserves both and sets pattern", asyn
   const mock = createMockMetaServer({ deriveSequence: ["valid"] });
   const apiBase = await mock.listen();
   t.after(() => mock.close());
-  storageData[SETTINGS_KEY] = { emberEnabled: true, apiKey: "k", apiBase, maxSpendUsd: 1 };
+  storageData[SETTINGS_KEY] = { emberEnabled: true, apiKey: "k", maxSpendUsd: 1,
+    selection: {
+      model: "test-model-a", apiBase,
+      pricing: { promptPer1m: 0.4, completionPer1m: 2.0, currency: "USD" },
+      maxInputTokens: 500_000,
+      eligibility: { freeAvailable: false, paidAvailable: true },
+      retrievedAt: Date.now(),
+    } };
 
   const firstAddResp = await sendMessage({ type: "ebt:add-tracker", label: "first", selector: "sel1", url: "https://first.com", anchor: null });
   assert.equal(firstAddResp.ok, true);

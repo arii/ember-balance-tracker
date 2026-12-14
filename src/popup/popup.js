@@ -268,7 +268,7 @@ $("#train-btn").addEventListener("click", async () => {
   // No name typed: "Balance on <site>", so the first try is one click. Rename is in the row's More menu.
   const label = $("#label").value.trim() || `Balance on ${new URL(tab.url).hostname}`;
   // Arm and close: the background completes the pick, stores the tracker,
-  // and (if enabled) asks Muse Ember for a reusable extraction regex.
+  // and (if enabled) asks the model for a reusable extraction regex.
   try {
     const version = await chrome.runtime.sendMessage({ type: "ebt:version" });
     if (!version?.ok || version.build !== BUILD_ID) return status("Ember was updated but is still running old code. Open chrome://extensions, click reload on Ember, then try again.", true);

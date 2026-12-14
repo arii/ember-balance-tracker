@@ -10,8 +10,22 @@ async function load() {
   const { settings } = await chrome.storage.local.get(SETTINGS_KEY);
   document.querySelector("#enabled").checked = !!settings?.emberEnabled;
   document.querySelector("#allowPageText").checked = !!settings?.allowPageText;
-  document.querySelector("#apiBase").value = settings?.apiBase || "";
+  document.querySelector("#model").value = settings?.selection?.model || "";
+  document.querySelector("#apiBase").value = settings?.selection?.apiBase || "";
   document.querySelector("#apiKey").value = settings?.apiKey || "";
+  const pricing = settings?.selection?.pricing || {};
+  document.querySelector("#promptPer1m").value = Number.isFinite(pricing.promptPer1m) ? String(pricing.promptPer1m) : "";
+  document.querySelector("#completionPer1m").value = Number.isFinite(pricing.completionPer1m) ? String(pricing.completionPer1m) : "";
+  document.querySelector("#maxInputTokens").value = Number.isInteger(settings?.selection?.maxInputTokens) ? String(settings.selection.maxInputTokens) : "";
+  document.querySelector("#freeAvailable").checked = settings?.selection?.eligibility?.freeAvailable === true;
+  document.querySelector("#paidAvailable").checked = settings?.selection?.eligibility?.paidAvailable === true;
+  const stamp = settings?.selection?.retrievedAt;
+  const ageNote = document.querySelector("#selection-age");
+  if (ageNote) {
+    ageNote.textContent = typeof stamp === "number" && Number.isFinite(stamp)
+      ? `Model facts attested ${new Date(stamp).toISOString()}; re-confirm after 7 days.`
+      : "No model facts saved yet: AI fallback stays off until you attest them.";
+  }
   // Never inject the default into the field: if a stored cap turned invalid
   // (corruption, old bug), showing 2 here would let an unrelated save WRITE 2
   // and silently raise what may have been a lower cap. Blank shows "unset or
@@ -33,11 +47,34 @@ document.querySelector("#save").addEventListener("click", async () => {
   const rawCap = document.querySelector("#maxSpend").value.trim();
   const capNum = Number(rawCap);
   const capValid = rawCap !== "" && validCap(capNum);
+  const numOrNull = (id) => {
+    const raw = document.querySelector(id).value.trim();
+    const n = Number(raw);
+    return raw !== "" && Number.isFinite(n) ? n : null;
+  };
+  const maxInputRaw = document.querySelector("#maxInputTokens").value.trim();
+  const maxInputNum = Number(maxInputRaw);
+  const promptRate = numOrNull("#promptPer1m");
+  const completionRate = numOrNull("#completionPer1m");
   const settings = {
     emberEnabled: document.querySelector("#enabled").checked,
     allowPageText: document.querySelector("#allowPageText").checked,
-    apiBase: document.querySelector("#apiBase").value.trim(),
     apiKey: document.querySelector("#apiKey").value.trim(),
+    selection: {
+      model: document.querySelector("#model").value.trim(),
+      apiBase: document.querySelector("#apiBase").value.trim(),
+      pricing: {
+        promptPer1m: promptRate,
+        completionPer1m: completionRate,
+        currency: "USD",
+      },
+      maxInputTokens: maxInputRaw !== "" && Number.isInteger(maxInputNum) ? maxInputNum : null,
+      eligibility: {
+        freeAvailable: document.querySelector("#freeAvailable").checked,
+        paidAvailable: document.querySelector("#paidAvailable").checked,
+      },
+      retrievedAt: Date.now(),
+    },
   };
   const status = document.querySelector("#saved");
   if (capValid) {
