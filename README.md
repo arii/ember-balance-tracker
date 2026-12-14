@@ -43,10 +43,13 @@ The extension has no compile step or runtime npm dependencies. To run the browse
 
 ```sh
 PUPPETEER_SKIP_DOWNLOAD=1 npm ci
+npm audit --package-lock-only --audit-level=high
 npx playwright install chromium
 npm run e2e:mv3
 browser="$(node -p 'require("playwright").chromium.executablePath()')"
 PUPPETEER_EXECUTABLE_PATH="$browser" npm run e2e
 ```
+
+CI audits the full lockfile, including developer dependencies, and fails on newly reported high or critical advisories. Review advisory output when updating browser tooling; it does not by itself establish that the unpacked extension is affected.
 
 The extension and demo checks do not establish live-site or provider compatibility. See the [staging and release checklist](HARDWARE-TESTING.md) for packaging, fresh-profile verification, rollback, and separately authorized live smoke. The historical third-party notice in [NOTICE](NOTICE) is not a project license.

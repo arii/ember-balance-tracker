@@ -72,7 +72,7 @@ async function launchBrowser(extPath) {
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const browser = await puppeteer.launch({
-      headless: "new",
+      headless: true,
       executablePath,
       ignoreDefaultArgs: ["--disable-extensions"],
       args: [`--load-extension=${extPath}`, "--enable-unsafe-extension-debugging", "--no-sandbox"]

@@ -37,7 +37,7 @@ if (alreadyServing) {
 setTimeout(() => { console.error("E2E global timeout"); process.exit(2); }, 90000).unref();
 
 const browser = await puppeteer.launch({
-  headless: process.env.EBT_HEADFUL ? false : "new",
+  headless: !process.env.EBT_HEADFUL,
   executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || process.env.CHROME_PATH || undefined,
   // Branded Chrome ignores --disable-extensions-except and ships with
   // puppeteer's --disable-extensions default, so drop that default instead.
