@@ -1,10 +1,12 @@
-// E2E: real Chrome, real extension pages, classic-script picker/read on a demo site.
+// E2E: real Chromium, real extension pages, classic-script picker/read on a demo site.
 // Usage: node test/e2e.mjs   (screenshots land in test/artifacts/)
+// Browser comes from @playwright/test (npx playwright install chromium);
+// set CHROME_PATH to drive a system Chrome instead. No puppeteer.
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer";
+import { chromium } from "@playwright/test";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artifacts = path.join(root, "test", "artifacts");
@@ -35,14 +37,12 @@ if (alreadyServing) {
 
 setTimeout(() => { console.error("E2E global timeout"); process.exit(2); }, 90000).unref();
 
-const browser = await puppeteer.launch({
-  headless: process.env.EBT_HEADFUL ? false : "new",
-  executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || process.env.CHROME_PATH || undefined,
-  // Branded Chrome ignores --disable-extensions-except and ships with
-  // puppeteer's --disable-extensions default, so drop that default instead.
-  ignoreDefaultArgs: ["--disable-extensions"],
+const context = await chromium.launchPersistentContext("", {
+  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chromium" }),
+  headless: process.env.EBT_HEADFUL ? false : true,
   args: [
     `--load-extension=${root}`,
+    `--disable-extensions-except=${root}`,
     "--enable-unsafe-extension-debugging",
     "--no-sandbox",
   ],
@@ -55,19 +55,19 @@ const check = (name, cond, extra = "") => {
 };
 
 try {
-  // 1. Extension service worker is alive -> extension loads in real Chrome.
-  const swTarget = await browser.waitForTarget((t) => t.type() === "service_worker", { timeout: 15000 });
-  const swUrl = swTarget.url();
+  // 1. Extension service worker is alive -> extension loads in real Chromium.
+  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker", { timeout: 15000 });
+  const swUrl = worker.url();
   check("extension service worker registered", swUrl.includes("src/background.js"), swUrl);
   const extensionId = new URL(swUrl).host;
 
   // 2. Demo page: drive the training picker like a user would.
-  const page = await browser.newPage();
-  await page.setViewport({ width: 900, height: 650 });
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 900, height: 650 });
   await page.goto("http://127.0.0.1:8797/", { waitUntil: "load" });
   await page.evaluate(() => { window.__ebtSelectorUrl = "/ext/src/lib/selector.js"; });
   await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
-  await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
+  await page.waitForFunction("window.__ebt !== undefined", null, { timeout: 10000 });
 
   await page.evaluate(() => {
     const unsupported = document.createElement("fixture:balance");
@@ -78,13 +78,14 @@ try {
   await page.click("fixture\\:balance");
   await page.waitForFunction(
     () => document.querySelector("#ebt-toast")?.textContent === "Can't track that element. Start training again and choose a different element.",
+    null,
     { timeout: 5000 },
   );
   check("an unselectable balance reports an error and cancels the pick",
     (await page.evaluate(() => window.failedPick)) === null);
 
   const picking = page.evaluate(() => window.__ebt.startTraining());
-  await page.waitForSelector(".ebt-picker-highlight", { visible: true }).catch(() => {});
+  await page.waitForSelector(".ebt-picker-highlight", { state: "visible" }).catch(() => {});
   await page.hover("#balance");
   await page.screenshot({ path: path.join(artifacts, "e2e-1-training-highlight.png") });
   await page.click("#balance");
@@ -103,19 +104,19 @@ try {
   // 5. Fixtures: redesign is honest about a stale selector; ambiguity stays scoped to the taught element.
   await page.goto("http://127.0.0.1:8797/redesigned.html", { waitUntil: "load" });
   await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
-  await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
+  await page.waitForFunction("window.__ebt !== undefined", null, { timeout: 10000 });
   const redesigned = await page.evaluate(() => window.__ebt.readAt("#balance"));
   check("redesign reports cannot-find/re-teach state", redesigned?.ok === false && redesigned.reason === "selector-not-found");
 
   await page.goto("http://127.0.0.1:8797/ambiguous.html", { waitUntil: "load" });
   await page.addScriptTag({ path: path.join(root, "src", "content", "content.js") });
-  await page.waitForFunction("window.__ebt !== undefined", { timeout: 10000 });
+  await page.waitForFunction("window.__ebt !== undefined", null, { timeout: 10000 });
   const ambiguous = await page.evaluate(() => window.__ebt.readAt("#labeled-balance"));
   check("ambiguous page reads only the user-labeled element", ambiguous?.ok === true && ambiguous.text === "$100.05", JSON.stringify(ambiguous));
 
   // 6. Popup renders in the extension context with a seeded tracker.
-  const popup = await browser.newPage();
-  await popup.setViewport({ width: 360, height: 520 });
+  const popup = await context.newPage();
+  await popup.setViewportSize({ width: 360, height: 520 });
   await popup.goto(`chrome-extension://${extensionId}/src/popup/popup.html`, { waitUntil: "load" });
   await popup.evaluate(() =>
     chrome.runtime.sendMessage({
@@ -143,7 +144,7 @@ try {
 
   console.log(failures === 0 ? "ALL E2E CHECKS PASSED" : `${failures} E2E CHECK(S) FAILED`);
 } finally {
-  await browser.close();
+  await context.close();
   if (server) server.kill();
 }
 process.exit(failures ? 1 : 0);

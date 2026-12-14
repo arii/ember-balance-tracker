@@ -21,14 +21,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-        env:
-          PUPPETEER_SKIP_DOWNLOAD: '1'
+      # Browser-test deps carry past high-severity advisories (see #80); fail
+      # the build on any new high-severity advisory in the locked tree.
+      - name: Dependency audit
+        run: npm audit --package-lock-only --audit-level=high
       - name: Check JavaScript syntax
         run: git ls-files -z -- '*.js' '*.mjs' | xargs -0 -r -n1 node --check
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e:mv3
       - name: Run Chromium extension smoke
-        run: |
-          browser="$(node -p 'require("playwright").chromium.executablePath()')"
-          PUPPETEER_EXECUTABLE_PATH="$browser" npm run e2e
+        run: npm run e2e

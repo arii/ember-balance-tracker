@@ -1,4 +1,4 @@
-import puppeteer from "puppeteer";
+import { chromium } from "@playwright/test";
 import { spawn, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const demoUrl = "http://127.0.0.1:8797/";
 let serverProc = null;
-let browsers = [];
+let contexts = [];
 
 function startServer() {
   return new Promise((resolve, reject) => {
@@ -68,30 +68,33 @@ function copyExtension(modifyBackground = false) {
 }
 
 async function launchBrowser(extPath) {
-  const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || process.env.CHROME_PATH;
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const browser = await puppeteer.launch({
-      headless: "new",
-      executablePath,
-      ignoreDefaultArgs: ["--disable-extensions"],
-      args: [`--load-extension=${extPath}`, "--enable-unsafe-extension-debugging", "--no-sandbox"]
+    const context = await chromium.launchPersistentContext("", {
+      ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chromium" }),
+      headless: process.env.EBT_HEADFUL ? false : true,
+      // Playwright launches with --disable-extensions by default; the except
+      // flag re-enables just this extension (same pattern as mv3-refresh.spec.js).
+      args: [`--load-extension=${extPath}`, `--disable-extensions-except=${extPath}`, "--enable-unsafe-extension-debugging", "--no-sandbox"]
     });
-    browsers.push(browser);
+    contexts.push(context);
     try {
-      // First check existing targets
-      const existing = browser.targets().find(t => t.type() === "service_worker" && t.url().startsWith("chrome-extension://"));
+      // First check existing service workers
+      const existing = context.serviceWorkers().find(w => w.url().startsWith("chrome-extension://"));
       if (existing) {
-        return { browser, id: new URL(existing.url()).host };
+        return { context, id: new URL(existing.url()).host };
       }
-      // Wait for target with longer timeout
-      const sw = await browser.waitForTarget(t => t.type() === "service_worker" && t.url().startsWith("chrome-extension://"), { timeout: 20000 });
-      return { browser, id: new URL(sw.url()).host };
+      // Wait for service worker with longer timeout
+      const sw = await context.waitForEvent("serviceworker", { timeout: 20000 });
+      if (sw.url().startsWith("chrome-extension://")) {
+        return { context, id: new URL(sw.url()).host };
+      }
+      throw new Error("service worker is not the extension worker: " + sw.url());
     } catch (err) {
       lastError = err;
-      await browser.close().catch(() => {});
-      // Remove from browsers array to avoid double-close
-      browsers = browsers.filter(b => b !== browser);
+      await context.close().catch(() => {});
+      // Remove from contexts array to avoid double-close
+      contexts = contexts.filter(c => c !== context);
     }
   }
   throw lastError || new Error("Failed to launch extension service worker after 3 attempts");
@@ -104,11 +107,11 @@ async function getDemoTab(popupPage) {
   });
 }
 
-async function runCaseA(browser, id) {
-  const page = await browser.newPage();
-  await page.setViewport({ width: 900, height: 650 });
+async function runCaseA(context, id) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 900, height: 650 });
   await page.goto(demoUrl, { waitUntil: "load" });
-  const pop = await browser.newPage();
+  const pop = await context.newPage();
   await pop.goto(`chrome-extension://${id}/src/popup/popup.html`);
   await page.bringToFront();
   const tabId = await getDemoTab(pop);
@@ -128,11 +131,11 @@ async function runCaseA(browser, id) {
   await pop.close();
 }
 
-async function runCaseB(browser, id) {
-  const page = await browser.newPage();
-  await page.setViewport({ width: 900, height: 650 });
+async function runCaseB(context, id) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 900, height: 650 });
   await page.goto(demoUrl, { waitUntil: "load" });
-  const pop = await browser.newPage();
+  const pop = await context.newPage();
   await pop.goto(`chrome-extension://${id}/src/popup/popup.html`);
   await page.bringToFront();
   const tabId = await getDemoTab(pop);
@@ -172,20 +175,20 @@ async function main() {
   try {
     await startServer();
     const extA = copyExtension(false);
-    const { browser: bA, id: idA } = await launchBrowser(extA);
-    await runCaseA(bA, idA);
-    await bA.close();
+    const { context: cA, id: idA } = await launchBrowser(extA);
+    await runCaseA(cA, idA);
+    await cA.close();
     const extB = copyExtension(true);
-    const { browser: bB, id: idB } = await launchBrowser(extB);
-    await runCaseB(bB, idB);
-    await bB.close();
+    const { context: cB, id: idB } = await launchBrowser(extB);
+    await runCaseB(cB, idB);
+    await cB.close();
     console.log("ALL PASS");
   } catch (e) {
     console.error("FAIL", e.message);
     process.exitCode = 1;
   } finally {
     clearTimeout(timeout);
-    for (const b of browsers) await b.close().catch(() => {});
+    for (const c of contexts) await c.close().catch(() => {});
     if (serverProc) serverProc.kill();
   }
 }
