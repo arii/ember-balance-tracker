@@ -8,6 +8,50 @@ import { chromium, expect, test } from "@playwright/test";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const alarmName = "ebt-background-refresh";
 
+test("real MV3 popup separates expired and exhausted credits from uncertain readings", async () => {
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium",
+    args: ["--load-extension=" + root, "--disable-extensions-except=" + root],
+  });
+  try {
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    const popup = await context.newPage();
+    await popup.clock.setFixedTime(new Date("2026-01-12T23:59:59.999Z"));
+    await popup.goto(new URL("/src/popup/popup.html", worker.url()).href);
+    await worker.evaluate(async () => {
+      const tracker = (label, value, extra = {}) => ({
+        id: label, label, pageUrl: "https://example.test/", capabilities: ["images"],
+        history: [{ value, unit: "credits", ts: "2026-01-12T12:00:00Z" }], ...extra,
+      });
+      await chrome.storage.local.set({ trackers: [
+        tracker("UTC cutoff", 8, { expires: "2026-01-12" }),
+        tracker("Fresh zero", 0),
+        tracker("Stale zero", 0, { lastFailure: { ts: "2026-01-12T13:00:00Z" } }),
+        tracker("Unread", 0, { history: [] }),
+        tracker("Positive", 5),
+      ] });
+    });
+    await popup.getByRole("textbox", { name: "Task tag" }).fill("images");
+    const lookup = popup.getByRole("button", { name: "Which tools?" });
+    const results = popup.locator("#fit-out > li");
+    await lookup.click();
+    await expect(results).toHaveText([
+      "UTC cutoff: 8 creditsexpires 2026-01-12 (1 day)",
+      "Positive: 5 creditsno expiry set",
+      "Stale zero: 0 creditsno expiry set · last read failed",
+      "Fresh zero: not consideredbalance exhausted",
+      "Unread: not considerednever read",
+    ]);
+    for (const time of ["2026-01-13T00:00:00.000Z", "2026-01-13T12:00:00.000Z"]) {
+      await popup.clock.setFixedTime(new Date(time));
+      await lookup.click();
+      await expect(results.filter({ hasText: "UTC cutoff" })).toHaveText("UTC cutoff: not consideredexpired 2026-01-12");
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("real MV3 refresh uses the browser session, reports failures, and closes its tab", async () => {
   test.setTimeout(60_000);
   const artifacts = join(root, "test", "artifacts");

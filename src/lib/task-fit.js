@@ -54,15 +54,20 @@ export function toolsForTask(trackers, task, now = Date.now()) {
     const tags = Array.isArray(t.capabilities) ? t.capabilities : [];
     if (!tags.length) { skipped.push({ label: t.label, why: "no tags set, fit unknown" }); continue; }
     if (!tags.includes(want)) continue;
-    const last = t.history?.[t.history.length - 1];
-    const v = readingView(t);
-    if (!last || !v) { skipped.push({ label: t.label, why: "never read" }); continue; }
     let daysLeft = null;
     if (t.expires) {
-      daysLeft = Math.ceil((Date.parse(`${t.expires}T23:59:59Z`) - now) / DAY);
-      if (daysLeft < 0) { skipped.push({ label: t.label, why: `expired ${t.expires}` }); continue; }
+      const cutoff = Date.parse(`${t.expires}T00:00:00Z`) + DAY;
+      if (now >= cutoff) { skipped.push({ label: t.label, why: `expired ${t.expires}` }); continue; }
+      if (Number.isFinite(cutoff)) daysLeft = Math.ceil((cutoff - now) / DAY);
     }
-    items.push({ label: t.label, remaining: v.remaining, unit: v.unit || "units", expires: t.expires || null, daysLeft, readFailedSince: isStale(t) });
+    const v = readingView(t);
+    if (!v) { skipped.push({ label: t.label, why: "never read" }); continue; }
+    const readFailedSince = isStale(t);
+    if (v.remaining <= 0 && !readFailedSince) {
+      skipped.push({ label: t.label, why: "balance exhausted" });
+      continue;
+    }
+    items.push({ label: t.label, remaining: v.remaining, unit: v.unit || "units", expires: daysLeft === null ? null : t.expires, daysLeft, readFailedSince });
   }
   items.sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity) || a.label.localeCompare(b.label));
   return { items, skipped };
@@ -75,7 +80,9 @@ export function fitRows(r, task) {
     if (i.readFailedSince) bits.push("last read failed");
     return { title: `${i.label}: ${i.remaining} ${i.unit}`, detail: bits.join(" · ") };
   });
-  if (!r.items.length) rows.push({ title: `No tracker is tagged "${String(task).trim().toLowerCase()}"`, detail: "" });
+  if (!r.items.length && r.skipped.every((s) => s.why === "no tags set, fit unknown")) {
+    rows.push({ title: `No tracker is tagged "${String(task).trim().toLowerCase()}"`, detail: "" });
+  }
   for (const s of r.skipped) rows.push({ title: `${s.label}: not considered`, detail: s.why });
   return rows;
 }
