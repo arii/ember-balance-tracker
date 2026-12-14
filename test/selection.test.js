@@ -100,3 +100,34 @@ test("model removed from the catalog reads as missing selection, not a fallback 
   assert.equal(r.ok, false);
   assert.equal(r.reason, "selection-missing");
 });
+
+test("grants validate as user attestations, empty means none recorded", async () => {
+  const { validateGrants, grantStatus } = await import("../src/lib/selection.js");
+  assert.deepEqual(validateGrants(undefined), { ok: true, grants: [] });
+  assert.deepEqual(validateGrants([]), { ok: true, grants: [] });
+  assert.equal(validateGrants("x").reason, "grants-invalid");
+  assert.equal(validateGrants([{ label: "", amount: 1, unit: "USD", retrievedAt: Date.now() }]).reason, "grants-invalid");
+  assert.equal(validateGrants([{ label: "g", amount: -1, unit: "USD", retrievedAt: Date.now() }]).reason, "grants-invalid");
+  assert.equal(validateGrants([{ label: "g", amount: 1, unit: "", retrievedAt: Date.now() }]).reason, "grants-invalid");
+  assert.equal(validateGrants([{ label: "g", amount: 1, unit: "USD", expiresAt: -5, retrievedAt: Date.now() }]).reason, "grants-invalid");
+  const now = Date.now();
+  const v = validateGrants([{ label: " Promo ", amount: 100, unit: " USD ", expiresAt: now + 30 * 864e5, retrievedAt: now }]);
+  assert.equal(v.ok, true);
+  assert.equal(v.grants[0].label, "Promo", "trims, does not invent");
+  assert.equal(v.grants[0].source, "manual");
+  assert.equal(grantStatus(v.grants[0], now), "active");
+  assert.equal(grantStatus({ ...v.grants[0], expiresAt: now + 864e5 }, now), "expiring-soon");
+  assert.equal(grantStatus({ ...v.grants[0], expiresAt: now - 1 }, now), "expired");
+  assert.equal(grantStatus({ ...v.grants[0], expiresAt: null }, now), "expiry-unknown", "unknown expiry stays unknown, never inferred");
+  assert.equal(grantStatus({ ...v.grants[0], retrievedAt: now - 8 * 864e5 }, now), "stale", "stale sync is distinct from expired");
+});
+
+test("export v2 carries grants when supplied, defaults to none", async () => {
+  const { buildTrackersExport } = await import("../src/lib/export.js");
+  const plain = buildTrackersExport([], {});
+  assert.equal(plain.version, 2);
+  assert.deepEqual(plain.grants, []);
+  const withGrants = buildTrackersExport([], { grants: [{ id: "g1", label: "Promo", amount: 100, unit: "USD", expiresAt: null, retrievedAt: 1, source: "manual" }] });
+  assert.equal(withGrants.grants.length, 1);
+  assert.equal(withGrants.grants[0].unit, "USD", "native unit preserved, never converted");
+});

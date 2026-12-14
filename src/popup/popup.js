@@ -8,6 +8,7 @@ import { describeReadFailure } from "../lib/messages.js";
 import { boundApiBase } from "../lib/api-destination.js";
 import { trustedLocalStorage } from "../lib/storage-access.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, trackedPage, refreshPage } from "../lib/autoread.js";
+import { validateGrants, grantStatus } from "../lib/selection.js";
 
 const $ = (sel) => document.querySelector(sel);
 const status = (msg, isError = false) => {
@@ -379,6 +380,35 @@ $("#fit-btn").addEventListener("click", async () => {
 
 render();
 renderEmberLine();
+renderGrants();
+
+const GRANT_STATE_LABEL = {
+  active: "",
+  "expiring-soon": " · expiring soon",
+  expired: " · EXPIRED",
+  "expiry-unknown": " · expiry unknown",
+  stale: " · sync stale, re-confirm",
+};
+
+async function renderGrants() {
+  const list = $("#grant-list");
+  const { settings } = await chrome.storage.local.get("settings");
+  const v = validateGrants(settings?.grants);
+  list.textContent = "";
+  if (!v.ok || v.grants.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "No credit grants recorded. Add them in Settings to watch expiry here.";
+    list.appendChild(li);
+    return;
+  }
+  for (const g of v.grants) {
+    const li = document.createElement("li");
+    const synced = new Date(g.retrievedAt).toISOString().slice(0, 10);
+    const exp = typeof g.expiresAt === "number" ? `expires ${new Date(g.expiresAt).toISOString().slice(0, 10)}` : "no expiry stated";
+    li.textContent = `${g.label}: ${g.amount} ${g.unit} (${exp}; synced ${synced}, manual)${GRANT_STATE_LABEL[grantStatus(g)] ?? ""}`;
+    list.appendChild(li);
+  }
+}
 showFrameNote();
 showNotice().then(autoRead);
 chrome.storage.onChanged.addListener((changes, area) => {

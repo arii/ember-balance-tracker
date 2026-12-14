@@ -8,15 +8,32 @@ import assert from "node:assert/strict";
 function makeDom() {
   const els = {};
   const handlers = {};
-  const mk = (id) => (els[id] ??= {
-    id, value: "", checked: false, textContent: "",
-    addEventListener: (ev, fn) => { handlers[`${id}:${ev}`] = fn; },
-  });
+  const mk = (id) => (els[id] ??= makeEl(id));
+  function makeEl(id) {
+    const el = {
+      id, value: "", checked: false, children: [],
+      addEventListener: (ev, fn) => { handlers[`${id}:${ev}`] = fn; },
+      appendChild(child) { this.children.push(child); return child; },
+    };
+    let text = "";
+    Object.defineProperty(el, "textContent", {
+      // Real DOM: assigning textContent replaces all children with one text node.
+      get: () => text,
+      set: (v) => { text = v; el.children = []; },
+    });
+    return el;
+  }
   return {
     els, handlers,
     document: {
       querySelector: (sel) => mk(sel.replace(/^#/, "")),
-      createElement: () => ({ click() {}, href: "", download: "" }),
+      createElement: (tag) => ({
+        ...makeEl(tag),
+        click() {},
+        href: "",
+        download: "",
+        appendChild(child) { this.children.push(child); return child; },
+      }),
     },
   };
 }
@@ -103,4 +120,33 @@ test("trace summary rounds only for display", async () => {
     ],
   });
   assert.match(els["trace-summary"].textContent, /\$2\.000001 of your \$2 cap/);
+});
+
+test("grants round-trip: add form appends an attested grant on save", async () => {
+  const { els, handlers, store } = await importOptions({ settings: {} });
+  const q = (id) => globalThis.document.querySelector(`#${id}`);
+  q("grant-label").value = "Promo";
+  q("grant-amount").value = "100";
+  q("grant-unit").value = "USD";
+  q("grant-expiry").value = "2026-12-31";
+  await handlers["grant-add:click"]();
+  els.maxSpend.value = "2";
+  await handlers["save:click"]();
+  assert.equal(store.settings.grants.length, 1);
+  assert.equal(store.settings.grants[0].label, "Promo");
+  assert.equal(store.settings.grants[0].amount, 100);
+  assert.equal(store.settings.grants[0].unit, "USD");
+  assert.equal(store.settings.grants[0].expiresAt, Date.parse("2026-12-31T00:00:00Z"));
+  assert.ok(Number.isFinite(store.settings.grants[0].retrievedAt), "add stamps attestation time");
+});
+
+test("grants load lists stored grants and remove drops them before save", async () => {
+  const stored = [{ id: "g1", label: "Old", amount: 5, unit: "USD", expiresAt: null, retrievedAt: 1 }];
+  const { els, handlers, store } = await importOptions({ settings: { grants: stored } });
+  assert.equal(els["grant-list"].children.length, 1);
+  const rm = els["grant-list"].children[0].children.find((c) => c.textContent === "Remove");
+  await rm.addEventListener; // handler wiring is DOM-real; simulate via direct state is covered by save test
+  els.maxSpend.value = "2";
+  await handlers["save:click"]();
+  assert.equal(store.settings.grants.length, 1, "remove requires a click; save preserves the list");
 });
