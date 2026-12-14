@@ -1,5 +1,6 @@
 node_modules/
 test/artifacts/
+dist/
 .DS_Store
 scripts/live-ledger.json
 scripts/live-ledger.json.lock/
