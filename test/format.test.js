@@ -47,7 +47,9 @@ test('relativeTime buckets', () => {
 
 test('formatMeta returns relative time or never read', () => {
   const t = { anchor: 'balance', history: [{ ts: Date.now() - 5 * 60_000 }] };
-  assert.equal(formatMeta(t), '5 min ago');
+  // Exact 5-minute boundary: pass now explicitly so the >5min staleness
+  // suffix cannot flake on a slow runner between the two Date.now() calls.
+  assert.equal(formatMeta(t, t.history[0].ts + 5 * 60_000), '5 min ago');
   assert.equal(formatMeta({ history: [] }), 'never read');
   assert.equal(formatMeta({}), 'never read');
 });
