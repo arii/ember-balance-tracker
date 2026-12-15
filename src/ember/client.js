@@ -51,13 +51,18 @@ const REGEX_PROMPT = (label, sampleText) => [
   },
 ];
 
+// Explicit bound on transport time: training waits on this call after the
+// local save, so a hanging request must fail into the normal settlement path
+// instead of stalling the worker. Exported for tests.
+export const CHAT_TIMEOUT_MS = 30_000;
+
 // Shared transport. The exact request body is serialized FIRST and measured;
 // the injected preSend gate (the background budget guard) sees the real
 // UTF-8 byte count and output cap before any request leaves, and a denial
 // means no HTTP happens at all. On failure returns a reason + HTTP status
 // only: the error body is never read into the result, and the API key never
 // leaves the header.
-async function chat({ apiKey, credentialBase, selection, messages, maxTokens, preSend }) {
+async function chat({ apiKey, credentialBase, selection, messages, maxTokens, preSend, timeoutMs = CHAT_TIMEOUT_MS }) {
   const model = selection?.model;
   if (typeof model !== "string" || !model) {
     return { ok: false, reason: "invalid-selection", status: null, noRequest: true };
@@ -68,7 +73,15 @@ async function chat({ apiKey, credentialBase, selection, messages, maxTokens, pr
   const bodyBytes = new TextEncoder().encode(body).length;
   let reservationId = null;
   if (preSend) {
-    const gate = await preSend({ bodyBytes, maxTokens, selection });
+    let gate;
+    try {
+      gate = await preSend({ bodyBytes, maxTokens, selection });
+    } catch {
+      // The gate threw before returning a verdict: no request was sent and no
+      // reservation id came back, so there is nothing to settle. Report the
+      // gate failure explicitly instead of throwing past settlement.
+      return { ok: false, reason: "budget-gate-error", status: null, noRequest: true };
+    }
     if (!gate.allowed) return { ok: false, reason: gate.reason || "budget-denied", status: null, budget: gate, noRequest: true };
     reservationId = gate.reservationId ?? null;
   }
@@ -79,11 +92,13 @@ async function chat({ apiKey, credentialBase, selection, messages, maxTokens, pr
       credentials: "omit",
       redirect: "error",
       referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(timeoutMs),
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
       body,
     });
-  } catch {
-    return { ok: false, reason: "network-error", status: null, reservationId };
+  } catch (e) {
+    const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
+    return { ok: false, reason: timedOut ? "timeout" : "network-error", status: null, reservationId };
   }
   if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, reservationId };
   try {

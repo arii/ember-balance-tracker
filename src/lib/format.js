@@ -1,4 +1,5 @@
 // Pure formatting helpers for the popup. No DOM, no chrome.* — unit-testable in Node.
+import { describeAiFailure } from "./messages.js";
 
 /**
  * Format a reading value for display.
@@ -128,7 +129,7 @@ export function titleFor(t) {
   if (t.pattern) {
     lines.push('Ember rule: ✓');
   } else if (t.emberStatus && !t.emberStatus.ok) {
-    lines.push(`Ember: no rule learned (${t.emberStatus.reason})`);
+    lines.push(`Ember: no rule learned (${describeAiFailure(t.emberStatus.reason) ?? t.emberStatus.reason})`);
   } else {
     lines.push('Ember: off');
   }

@@ -18,14 +18,22 @@ export async function learnPattern({ settings, selection, label, trainingText, c
   const built = selection ? validateSelection(selection) : selectionFrom(settings);
   if (!built.ok) return { ok: false, reason: built.reason };
   const expected = parseBalance(trainingText);
-  const ai = await call({
-    apiKey: settings.apiKey,
-    credentialBase: settings.credentialBase,
-    selection: built.selection,
-    label,
-    sampleText: trainingText,
-    preSend,
-  });
+  let ai;
+  try {
+    ai = await call({
+      apiKey: settings.apiKey,
+      credentialBase: settings.credentialBase,
+      selection: built.selection,
+      label,
+      sampleText: trainingText,
+      preSend,
+    });
+  } catch {
+    // A throwing AI call reserved nothing (the reservation id never came
+    // back), so there is nothing to settle: report the failure and let the
+    // caller surface it without raw internals.
+    return { ok: false, reason: "ember-call-failed" };
+  }
   if (!ai.ok) return ai;
   const check = validatePattern(ai.pattern, trainingText, expected.ok ? expected.value : null);
   if (!check.accepted) return { ok: false, reason: `pattern-rejected-${check.reason}`, pattern: ai.pattern, trace: ai.trace };
@@ -48,7 +56,12 @@ export async function readWithFallback({ text, pageText, getPageText, pattern, s
     return { ok: false, reason: "credential-destination-mismatch" };
   }
   const sample = typeof getPageText === "function" ? await getPageText() : pageText;
-  const ai = await call({ apiKey: settings.apiKey, credentialBase: settings.credentialBase, selection: built.selection, label, pageText: sample, preSend });
+  let ai;
+  try {
+    ai = await call({ apiKey: settings.apiKey, credentialBase: settings.credentialBase, selection: built.selection, label, pageText: sample, preSend });
+  } catch {
+    return { ok: false, reason: "ember-call-failed" };
+  }
   if (!ai.ok) return ai;
   const fallback = parseBalance(ai.text);
   return fallback.ok
