@@ -66,8 +66,13 @@ function sendMessage(msg) {
   });
 }
 
+let addTracker, derivePattern;
+
 async function loadBackground() {
-  await import("../src/background.js");
+  // Seed trackers through the exported addTracker/derivePattern directly:
+  // the ebt:add-tracker and ebt:derive-pattern messages had no shipped
+  // callers and were removed from the production handler.
+  ({ addTracker, derivePattern } = await import("../src/background.js"));
 }
 
 test.before(async () => {
@@ -83,11 +88,11 @@ test.beforeEach(() => {
 });
 
 test("two concurrent add-tracker both persist", async () => {
-  const p1 = sendMessage({ type: "ebt:add-tracker", label: "one", selector: "sel1", url: "https://a.com", anchor: null });
-  const p2 = sendMessage({ type: "ebt:add-tracker", label: "two", selector: "sel2", url: "https://b.com", anchor: null });
+  const p1 = addTracker({ label: "one", selector: "sel1", url: "https://a.com", anchor: null });
+  const p2 = addTracker({ label: "two", selector: "sel2", url: "https://b.com", anchor: null });
   const [r1, r2] = await Promise.all([p1, p2]);
-  assert.equal(r1.ok, true);
-  assert.equal(r2.ok, true);
+  assert.equal(r1.label, "one");
+  assert.equal(r2.label, "two");
   const trackers = storageData[TRACKERS_KEY] || [];
   assert.equal(trackers.length, 2);
   assert.ok(trackers.some(t => t.label === "one"));
@@ -95,15 +100,15 @@ test("two concurrent add-tracker both persist", async () => {
 });
 
 test("delete racing add: new persists and deleted is gone", async () => {
-  const added = await sendMessage({ type: "ebt:add-tracker", label: "old", selector: "sel", url: "https://old.com", anchor: null });
-  assert.equal(added.ok, true);
+  const added = await addTracker({ label: "old", selector: "sel", url: "https://old.com", anchor: null });
+  assert.equal(added.label, "old");
   const oldId = storageData[TRACKERS_KEY][0].id;
 
   const delPromise = sendMessage({ type: "ebt:delete-tracker", id: oldId });
-  const addPromise = sendMessage({ type: "ebt:add-tracker", label: "new", selector: "newsel", url: "https://new.com", anchor: null });
+  const addPromise = addTracker({ label: "new", selector: "newsel", url: "https://new.com", anchor: null });
   const [delResp, addResp] = await Promise.all([delPromise, addPromise]);
   assert.equal(delResp.ok, true);
-  assert.equal(addResp.ok, true);
+  assert.equal(addResp.label, "new");
   const trackers = storageData[TRACKERS_KEY] || [];
   assert.equal(trackers.length, 1);
   assert.equal(trackers[0].label, "new");
@@ -112,10 +117,10 @@ test("delete racing add: new persists and deleted is gone", async () => {
 
 test("10 concurrent adds all persist", async () => {
   const promises = Array.from({ length: 10 }, (_, i) =>
-    sendMessage({ type: "ebt:add-tracker", label: `t${i}`, selector: `s${i}`, url: `https://x${i}.com`, anchor: null })
+    addTracker({ label: `t${i}`, selector: `s${i}`, url: `https://x${i}.com`, anchor: null })
   );
   const results = await Promise.all(promises);
-  assert.ok(results.every(r => r.ok === true));
+  assert.ok(results.every((t, i) => t.label === `t${i}`));
   const trackers = storageData[TRACKERS_KEY] || [];
   assert.equal(trackers.length, 10);
   const labels = new Set(trackers.map(t => t.label));
@@ -135,17 +140,17 @@ test("derivePattern race with add-tracker preserves both and sets pattern", asyn
       retrievedAt: Date.now(),
     } };
 
-  const firstAddResp = await sendMessage({ type: "ebt:add-tracker", label: "first", selector: "sel1", url: "https://first.com", anchor: null });
-  assert.equal(firstAddResp.ok, true);
+  const seeded = await addTracker({ label: "first", selector: "sel1", url: "https://first.com", anchor: null });
+  assert.equal(seeded.label, "first");
   const firstId = storageData[TRACKERS_KEY][0].id;
 
-  const derivePromise = sendMessage({ type: "ebt:derive-pattern", id: firstId, trainingText: "$100.05" });
-  const addPromise = sendMessage({ type: "ebt:add-tracker", label: "second", selector: "sel2", url: "https://second.com", anchor: null });
+  const derivePromise = derivePattern(firstId, "$100.05");
+  const addPromise = addTracker({ label: "second", selector: "sel2", url: "https://second.com", anchor: null });
 
   const [deriveResp, addResp] = await Promise.all([derivePromise, addPromise]);
   assert.equal(deriveResp.ok, true);
   assert.ok(deriveResp.pattern);
-  assert.equal(addResp.ok, true);
+  assert.equal(addResp.label, "second");
 
   const trackers = storageData[TRACKERS_KEY] || [];
   assert.equal(trackers.length, 2);

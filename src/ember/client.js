@@ -133,7 +133,7 @@ export const DERIVE_MAX_TOKENS = 4000;
 
 export async function deriveRegexWithEmber({ apiKey, credentialBase, selection, label, sampleText, preSend }) {
   if (!apiKey) return { ok: false, reason: "no-api-key" };
-  const r = await chat({ apiKey, credentialBase, selection, messages: REGEX_PROMPT(label, sampleText), maxTokens: 4000 /* = DERIVE_MAX_TOKENS, asserted in test */, preSend });
+  const r = await chat({ apiKey, credentialBase, selection, messages: REGEX_PROMPT(label, sampleText), maxTokens: DERIVE_MAX_TOKENS, preSend });
   const trace = traceFor(label, selection?.model ?? null, selection?.pricing ?? null, r);
   if (!r.ok) return { ok: false, reason: r.reason, trace, ...(r.noRequest ? { noRequest: true } : {}) };
   const pattern = r.text.replace(/^`+|`+$/g, "").trim();
