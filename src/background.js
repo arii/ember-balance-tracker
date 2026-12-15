@@ -75,27 +75,40 @@ async function addTracker({ label, selector, anchor = null, url, pattern = null 
 // After training: if the AI fallback is enabled, ask the selected model once for a
 // deterministic extraction regex and keep it only if it reproduces the value
 // the user just clicked. Later reads then need no AI call.
-async function derivePattern(trackerId, trainingText) {
-  const settings = await getStore(SETTINGS_KEY, {});
-  if (!settings.emberEnabled || !settings.apiKey) return { ok: false, reason: "ember-disabled" };
-  const built = validateSelection(settings.selection);
-  if (!built.ok) return { ok: false, reason: built.reason };
-  const trackers = await getStore(TRACKERS_KEY, []);
-  const t = trackers.find((x) => x.id === trackerId);
-  if (!t) return { ok: false, reason: "unknown-tracker" };
-  const learned = await learnPattern({ settings, label: t.label, trainingText, preSend: reserveForSend });
-  await settleReservation(learned, { trackerId, purpose: "derive-regex" });
-  // Keep the outcome visible in the popup instead of failing silently.
-  const result = learned.ok
-    ? { ok: true, pattern: learned.pattern }
-    : { ok: false, reason: learned.reason, pattern: learned.pattern };
-  await updateTrackers((trackers) => {
-    const existing = trackers.find((x) => x.id === trackerId);
-    if (!existing) return;
-    existing.emberStatus = { ok: !!learned.ok, reason: learned.ok ? null : learned.reason, ts: new Date().toISOString() };
-    if (learned.ok) existing.pattern = learned.pattern;
-  });
-  return result;
+// Training records the local reading BEFORE this runs, so this must never
+// throw: a storage or settlement failure becomes an emberStatus outcome, and
+// the caller still reports the successful local save. Exported for tests.
+export async function derivePattern(trackerId, trainingText) {
+  try {
+    const settings = await getStore(SETTINGS_KEY, {});
+    if (!settings.emberEnabled || !settings.apiKey) return { ok: false, reason: "ember-disabled" };
+    const built = validateSelection(settings.selection);
+    if (!built.ok) return { ok: false, reason: built.reason };
+    const trackers = await getStore(TRACKERS_KEY, []);
+    const t = trackers.find((x) => x.id === trackerId);
+    if (!t) return { ok: false, reason: "unknown-tracker" };
+    const learned = await learnPattern({ settings, label: t.label, trainingText, preSend: reserveForSend });
+    await settleReservation(learned, { trackerId, purpose: "derive-regex" });
+    // Keep the outcome visible in the popup instead of failing silently.
+    const result = learned.ok
+      ? { ok: true, pattern: learned.pattern }
+      : { ok: false, reason: learned.reason, pattern: learned.pattern };
+    await updateTrackers((trackers) => {
+      const existing = trackers.find((x) => x.id === trackerId);
+      if (!existing) return;
+      existing.emberStatus = { ok: !!learned.ok, reason: learned.ok ? null : learned.reason, ts: new Date().toISOString() };
+      if (learned.ok) existing.pattern = learned.pattern;
+    });
+    return result;
+  } catch (e) {
+    console.error("derivePattern failed", e);
+    await updateTrackers((trackers) => {
+      const existing = trackers.find((x) => x.id === trackerId);
+      if (!existing) return;
+      existing.emberStatus = { ok: false, reason: "derive-failed", ts: new Date().toISOString() };
+    }).catch(() => {});
+    return { ok: false, reason: "derive-failed" };
+  }
 }
 
 // The service worker is single-threaded; this module-level queue makes
@@ -167,6 +180,38 @@ export async function settleReservation(result, extra = {}) {
     await setStore(TRACE_KEY, trace);
   });
 }
+
+// A pending reservation with no live call behind it is an interrupted request:
+// the worker restarted or crashed between reserve and settle. Settle it at
+// its reserved worst case, never below it: spend is never understated, the
+// budget keeps working, and the interruption gets an auditable outcome
+// instead of a silent pending row. A reservation with an invalid bound stays
+// unknown and fail-closed. Runs once at worker startup. Exported for tests.
+export async function reconcilePendingReservations() {
+  return withBudgetLock(async () => {
+    const trace = await getStore(TRACE_KEY, []);
+    let reconciled = 0;
+    for (const e of trace) {
+      if (!e?.pending || typeof e.reservationId !== "string") continue;
+      const bound = Number.isFinite(e.reservedUsd) && e.reservedUsd >= 0 ? e.reservedUsd : null;
+      delete e.pending;
+      e.ok = false;
+      e.status = null;
+      e.error = "reservation-interrupted";
+      e.reconciled = true;
+      e.promptTokens = null;
+      e.completionTokens = null;
+      e.totalTokens = null;
+      e.costUsd = bound;
+      e.usageKnown = bound !== null;
+      reconciled++;
+    }
+    if (reconciled > 0) await setStore(TRACE_KEY, trace);
+    return reconciled;
+  });
+}
+
+reconcilePendingReservations().catch((e) => console.error("reconcilePendingReservations failed", e));
 
 async function recordReading(trackerId, reading) {
   return updateTrackers((trackers) => {
