@@ -118,13 +118,20 @@ try {
   const popup = await browser.newPage();
   await popup.setViewport({ width: 360, height: 520 });
   await popup.goto(`chrome-extension://${extensionId}/src/popup/popup.html`, { waitUntil: "load" });
+  // Test setup seeds storage directly: the production ebt:add-tracker message
+  // had no shipped callers and was removed; shape mirrors addTracker.
   await popup.evaluate(() =>
-    chrome.runtime.sendMessage({
-      type: "ebt:add-tracker",
+    chrome.storage.local.set({ trackers: [{
+      id: crypto.randomUUID(),
       label: "Acme balance (demo)",
       selector: "#balance",
-      url: "http://127.0.0.1:8797/",
-    })
+      anchor: null,
+      pattern: null,
+      urlPattern: "http://127.0.0.1:8797",
+      pageUrl: "http://127.0.0.1:8797/",
+      createdAt: new Date().toISOString(),
+      history: [],
+    }] })
   );
   await popup.reload({ waitUntil: "load" });
   await popup.waitForSelector("#tracker-list li");
