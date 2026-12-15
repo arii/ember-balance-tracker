@@ -8,6 +8,35 @@ const DEFAULT_MAX_SPEND_USD = 2;
 
 const validCap = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 
+// Manual credit grants being edited. Saved with the rest of settings;
+// each entry is validated by validateGrants on the read paths, so a bad
+// draft here can never authorize spend - it only fails closed later.
+let draftGrants = [];
+
+function renderGrants() {
+  const list = document.querySelector("#grant-list");
+  list.textContent = "";
+  if (draftGrants.length === 0) {
+    const li = document.createElement("li");
+    li.className = "note";
+    li.textContent = "No grants recorded.";
+    list.appendChild(li);
+    return;
+  }
+  for (const [i, g] of draftGrants.entries()) {
+    const li = document.createElement("li");
+    const exp = typeof g.expiresAt === "number" ? `expires ${new Date(g.expiresAt).toISOString().slice(0, 10)}` : "no expiry stated";
+    li.textContent = `${g.label}: ${g.amount} ${g.unit} (${exp}) `;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "secondary";
+    rm.textContent = "Remove";
+    rm.addEventListener("click", () => { draftGrants.splice(i, 1); renderGrants(); });
+    li.appendChild(rm);
+    list.appendChild(li);
+  }
+}
+
 async function load() {
   if (!await trustedLocalStorage) {
     document.querySelector("#saved").textContent = "Trusted storage is unavailable. AI settings cannot be read or saved.";
@@ -49,7 +78,32 @@ async function load() {
     : "No AI calls yet.";
   const pending = s.pendingReservations ? ` · ${s.pendingReservations} pending against the cap (not settled spend)` : "";
   document.querySelector("#trace-summary").textContent = settled + pending;
+  draftGrants = Array.isArray(settings?.grants) ? settings.grants.map((g) => ({ ...g })) : [];
+  renderGrants();
 }
+
+document.querySelector("#grant-add").addEventListener("click", () => {
+  const label = document.querySelector("#grant-label").value.trim();
+  const amountRaw = document.querySelector("#grant-amount").value.trim();
+  const amount = Number(amountRaw);
+  const unit = document.querySelector("#grant-unit").value.trim();
+  const expiryRaw = document.querySelector("#grant-expiry").value;
+  const expiryMs = expiryRaw ? Date.parse(`${expiryRaw}T00:00:00Z`) : NaN;
+  if (!label || amountRaw === "" || !Number.isFinite(amount) || amount < 0 || !unit) return;
+  draftGrants.push({
+    id: `grant-${Date.now()}`,
+    label,
+    amount,
+    unit,
+    expiresAt: Number.isFinite(expiryMs) ? expiryMs : null,
+    retrievedAt: Date.now(),
+  });
+  document.querySelector("#grant-label").value = "";
+  document.querySelector("#grant-amount").value = "";
+  document.querySelector("#grant-unit").value = "";
+  document.querySelector("#grant-expiry").value = "";
+  renderGrants();
+});
 
 document.querySelector("#save").addEventListener("click", async () => {
   if (!await trustedLocalStorage) return;
@@ -84,6 +138,7 @@ document.querySelector("#save").addEventListener("click", async () => {
     allowPageText: document.querySelector("#allowPageText").checked,
     apiKey: newKey || prior.apiKey || "",
     credentialBase: newKey ? apiBase : prior.credentialBase || null,
+    grants: draftGrants.map((g) => ({ ...g })),
     selection: {
       model: document.querySelector("#model").value.trim(),
       apiBase: apiBase || "",
