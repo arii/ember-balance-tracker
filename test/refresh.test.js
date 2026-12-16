@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dueForTab, badgeFor, DUE_AFTER_MS } from "../src/lib/autoread.js";
-import { planRefreshAll, summarizeRefreshAll, originPattern, isMetaHost } from "../src/lib/autoread.js";
+import { planRefreshAll, summarizeRefreshAll, refreshOutcomes, formatRefreshOutcome, originPattern, isMetaHost } from "../src/lib/autoread.js";
 import { formatMeta } from "../src/lib/format.js";
 
 const NOW = Date.parse("2026-11-28T12:00:00Z");
@@ -39,6 +39,23 @@ test("refresh all never reports an unreachable balance as refreshed", () => {
   assert.equal(lines[0], "A: refreshed.");
   assert.ok(lines.slice(1).every((l) => /not refreshed/.test(l)));
   assert.match(summarizeRefreshAll(plan, { a: { ok: false, reason: "anchor-mismatch" } })[0], /not refreshed \(page layout changed, use Re-track\)/);
+});
+
+test("a successful tracker named 'not refreshed' is not counted as a failure", () => {
+  // Regression: the popup used to test rendered text for /not refreshed/,
+  // so a success for this label read as an error and suppressed the summary.
+  const ts = [
+    { id: "a", label: "not refreshed", urlPattern: "https://a.test/" },
+    { id: "b", label: "B", urlPattern: "https://b.test/" },
+  ];
+  const plan = planRefreshAll(ts, "https://a.test/x", [{ id: 1, url: "https://a.test/x" }, { id: 2, url: "https://b.test/y" }], ["https://a.test/*", "https://b.test/*"]);
+  const outcomes = refreshOutcomes(plan, { a: { ok: true }, b: { ok: false, reason: "anchor-mismatch" } });
+  assert.deepEqual(outcomes.map((o) => o.ok), [true, false]);
+  assert.equal(outcomes.filter((o) => !o.ok).length, 1, "only the genuine failure counts");
+  assert.equal(formatRefreshOutcome(outcomes[0]), "not refreshed: refreshed.");
+  assert.match(formatRefreshOutcome(outcomes[1]), /not refreshed \(page layout changed, use Re-track\)/);
+  const lines = summarizeRefreshAll(plan, { a: { ok: true }, b: { ok: false, reason: "anchor-mismatch" } });
+  assert.equal(lines[0], "not refreshed: refreshed.");
 });
 
 test("refresh all reads another open site only after that exact site is allowed", () => {

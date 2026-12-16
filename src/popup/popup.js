@@ -7,7 +7,7 @@ import { parseTags, tagProblem, toolsForTask, fitRows, FIT_NOTE } from "../lib/t
 import { describeReadFailure } from "../lib/messages.js";
 import { boundApiBase } from "../lib/api-destination.js";
 import { trustedLocalStorage } from "../lib/storage-access.js";
-import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, summarizeRefreshAll, trackedPage, refreshPage } from "../lib/autoread.js";
+import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, refreshOutcomes, formatRefreshOutcome, trackedPage, refreshPage } from "../lib/autoread.js";
 import { validateGrants, grantStatus } from "../lib/selection.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -434,40 +434,40 @@ async function refreshAll() {
       : { type: "ebt:refresh-tracker", id: p.id })) || { ok: false };
     reading.delete(p.id);
   }
-  const lines = summarizeRefreshAll(plan, results);
+  const outcomes = refreshOutcomes(plan, results);
   const report = $("#refresh-report");
   // Only what needs attention is listed; refreshed rows show their new value in the list below.
-  report.replaceChildren(...lines.map((l, i) => {
-    if (!/not refreshed/.test(l)) return null;
-    const li = document.createElement("li"); li.textContent = l;
+  // Visibility and counts derive from each outcome's status, never from rendered text.
+  report.replaceChildren(...outcomes.map((o) => {
+    if (o.ok) return null;
+    const li = document.createElement("li"); li.textContent = formatRefreshOutcome(o);
     li.className = "error";
-    const tracker = trackers.find(t => t.id === plan[i].id);
-    if (results[tracker.id]?.reason === "sign-in-required" || plan[i].action === "open") {
+    const tracker = trackers.find(t => t.id === o.id);
+    if (o.reason === "sign-in-required" || o.action === "open") {
       li.append(" ", openPageLink(tracker));
     }
-    if (plan[i].action === "switch") {
+    if (o.action === "switch") {
       const sw = document.createElement("button"); sw.className = "secondary"; sw.textContent = "Switch to tab";
       sw.addEventListener("click", async () => {
-        const t = trackers.find((x) => x.id === plan[i].id);
+        const t = trackers.find((x) => x.id === o.id);
         const found = (await chrome.tabs.query({})).find((x) => matchesTab(t, x.url));
         if (found?.id) { await chrome.tabs.update(found.id, { active: true }); if (found.windowId !== undefined) await chrome.windows.update(found.windowId, { focused: true }).catch(() => {}); }
       });
       li.append(" ", sw);
     }
-    if (plan[i].action === "allow") {
-      const p = plan[i];
-      const al = document.createElement("button"); al.className = "secondary"; al.textContent = `Allow ${p.host}`;
+    if (o.action === "allow") {
+      const al = document.createElement("button"); al.className = "secondary"; al.textContent = `Allow ${o.host}`;
       // chrome.permissions.request must run inside this click, one site per click.
       al.addEventListener("click", async () => {
         al.disabled = true;
         let ok = false;
-        try { ok = await chrome.permissions.request({ origins: [p.origin] }); } catch { ok = false; }
+        try { ok = await chrome.permissions.request({ origins: [o.origin] }); } catch { ok = false; }
         if (!ok) {
-          li.textContent = `${p.label}: not refreshed (you did not allow ${p.host}).`;
+          li.textContent = `${o.label}: not refreshed (you did not allow ${o.host}).`;
           return;
         }
-        const res = (await chrome.runtime.sendMessage({ type: "ebt:refresh-tracker", id: p.id })) || { ok: false };
-        li.textContent = summarizeRefreshAll([{ id: p.id, label: p.label, action: "read" }], { [p.id]: res })[0];
+        const res = (await chrome.runtime.sendMessage({ type: "ebt:refresh-tracker", id: o.id })) || { ok: false };
+        li.textContent = formatRefreshOutcome({ id: o.id, label: o.label, action: "read", ok: res.ok === true, reason: res.reason ?? null });
         if (res.reason === "sign-in-required") li.append(" ", openPageLink(tracker));
         li.className = res.ok ? "" : "error";
         await render();
@@ -477,9 +477,9 @@ async function refreshAll() {
     return li;
   }).filter(Boolean));
   report.hidden = report.children.length === 0;
-  const bad = lines.filter((l) => /not refreshed/.test(l)).length;
+  const bad = outcomes.filter((o) => !o.ok).length;
   await render();
-  status(bad ? "" : `Refreshed all ${lines.length}.`);
+  status(bad ? "" : `Refreshed all ${outcomes.length}.`);
 }
 
 $("#refresh-all").addEventListener("click", async () => {

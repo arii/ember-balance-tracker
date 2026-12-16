@@ -139,19 +139,27 @@ const REASON_TEXT = {
   empty: "number is empty right now",
 };
 
-export function summarizeRefreshAll(plan, results) {
-  const lines = [];
-  for (const p of plan) {
+// One structured outcome per tracker. Report visibility and failure counts
+// must derive from `ok`, never from rendered text: tracker labels are
+// user-editable and may contain the words a text predicate would match.
+export function refreshOutcomes(plan, results) {
+  return (plan || []).map((p) => {
     if (p.action === "read") {
-      const r = results[p.id];
-      lines.push(r?.ok ? `${p.label}: refreshed.` : `${p.label}: not refreshed (${REASON_TEXT[r?.reason] || "read failed"}).`);
-    } else if (p.action === "allow") {
-      lines.push(`${p.label}: not refreshed (needs your OK to read ${p.host}).`);
-    } else if (p.action === "switch") {
-      lines.push(`${p.label}: not refreshed (open in another tab).`);
-    } else {
-      lines.push(`${p.label}: not refreshed (page not open).`);
+      const r = results?.[p.id];
+      return { id: p.id, label: p.label, action: "read", ok: r?.ok === true, reason: r?.reason ?? null };
     }
-  }
-  return lines;
+    return { id: p.id, label: p.label, action: p.action, ok: false, reason: null, host: p.host, origin: p.origin };
+  });
+}
+
+export function formatRefreshOutcome(o) {
+  if (o.ok) return `${o.label}: refreshed.`;
+  if (o.action === "allow") return `${o.label}: not refreshed (needs your OK to read ${o.host}).`;
+  if (o.action === "switch") return `${o.label}: not refreshed (open in another tab).`;
+  if (o.action === "open") return `${o.label}: not refreshed (page not open).`;
+  return `${o.label}: not refreshed (${REASON_TEXT[o.reason] || "read failed"}).`;
+}
+
+export function summarizeRefreshAll(plan, results) {
+  return refreshOutcomes(plan, results).map(formatRefreshOutcome);
 }
