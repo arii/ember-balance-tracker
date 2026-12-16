@@ -16,38 +16,14 @@ export function createStorageShim({ storage = globalThis.localStorage, prefix = 
     }
   }
 
+  // The only operations the dashboard store uses: single string-key reads
+  // and object writes. No enumeration, defaults, remove, or clear branches.
   return {
     async get(keys) {
       const out = {};
-      if (keys == null) {
-        for (let i = 0; i < storage.length; i++) {
-          const k = storage.key(i);
-          if (k && k.startsWith(prefix)) {
-            const shortKey = k.slice(prefix.length);
-            const val = readRaw(shortKey);
-            if (val !== undefined) out[shortKey] = val;
-          }
-        }
-        return out;
-      }
       if (typeof keys === "string") {
         const val = readRaw(keys);
         if (val !== undefined) out[keys] = val;
-        return out;
-      }
-      if (Array.isArray(keys)) {
-        for (const k of keys) {
-          const val = readRaw(k);
-          if (val !== undefined) out[k] = val;
-        }
-        return out;
-      }
-      if (typeof keys === "object") {
-        for (const [k, fallback] of Object.entries(keys)) {
-          const val = readRaw(k);
-          out[k] = val !== undefined ? val : fallback;
-        }
-        return out;
       }
       return out;
     },
@@ -56,22 +32,6 @@ export function createStorageShim({ storage = globalThis.localStorage, prefix = 
       for (const [k, v] of Object.entries(items || {})) {
         storage.setItem(fullKey(k), JSON.stringify(v));
       }
-    },
-
-    async remove(keys) {
-      const list = Array.isArray(keys) ? keys : [keys];
-      for (const k of list) {
-        storage.removeItem(fullKey(k));
-      }
-    },
-
-    async clear() {
-      const toDelete = [];
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k && k.startsWith(prefix)) toDelete.push(k);
-      }
-      for (const k of toDelete) storage.removeItem(k);
     },
   };
 }
