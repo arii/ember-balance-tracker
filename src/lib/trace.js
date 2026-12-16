@@ -95,13 +95,13 @@ export function summarizeTrace(entries, { includeReservations = true } = {}) {
   }
   if (total.usageIncomplete) {
     total.costUsd = null;      // a partial sum would understate spend
-    total.withinBudget = null; // unknown, not "within"
-  } else {
-    // NEVER round here: budgetAllows compares this exact value against the
-    // cap, and rounding down would understate spend at the boundary. Display
-    // rounding belongs at the display site (options page), not in the sum.
-    total.withinBudget = total.costUsd <= 10;
   }
+  // NOTE: no withinBudget verdict here. The enforcing guard is budgetAllows,
+  // which compares against the caller's configured cap; a summary-level
+  // verdict against a hardcoded literal would disagree with enforcement.
+  // NEVER round here: budgetAllows compares this exact value against the
+  // cap, and rounding down would understate spend at the boundary. Display
+  // rounding belongs at the display site (options page), not in the sum.
   return total;
 }
 

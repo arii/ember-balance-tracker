@@ -57,7 +57,7 @@ test("summary checks the budget cap when all usage is known", () => {
   const s = summarizeTrace(entries);
   assert.deepEqual(s, {
     calls: 2, failedCalls: 0, pendingReservations: 0, promptTokens: 10000, completionTokens: 40,
-    totalTokens: 10040, costUsd: 0.00408, usageIncomplete: false, withinBudget: true,
+    totalTokens: 10040, costUsd: 0.00408, usageIncomplete: false,
   });
 });
 
@@ -71,7 +71,7 @@ test("summary refuses a cost total when any usage is unknown", () => {
   assert.equal(s.failedCalls, 1);
   assert.equal(s.usageIncomplete, true);
   assert.equal(s.costUsd, null, "partial cost would understate spend");
-  assert.equal(s.withinBudget, null, "budget verdict is unknown, not optimistically true");
+  assert.equal(s.withinBudget, undefined, "no summary-level verdict; enforcement lives in budgetAllows");
 });
 
 test("budgetAllows blocks at the cap and on unknown cost", async () => {

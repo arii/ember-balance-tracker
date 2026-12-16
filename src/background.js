@@ -53,7 +53,10 @@ async function setSession(key, value) {
   await chrome.storage.session.set({ [key]: value });
 }
 
-async function addTracker({ label, selector, anchor = null, url, pattern = null }, anchorUnit = null) {
+// Production trackers are created by the training flow (ebt:picked); this is
+// exported for tests, which seed trackers directly instead of going through
+// a message handler. Exported for tests.
+export async function addTracker({ label, selector, anchor = null, url, pattern = null }, anchorUnit = null) {
   return updateTrackers((trackers) => {
     const tracker = {
       id: crypto.randomUUID(),
@@ -265,33 +268,11 @@ export async function armAllFrames(tabId) {
   return { armed: armedCount > 0, frameCount: (frames || []).length };
 }
 
-// Self-contained: serialized into every frame by scripting.executeScript,
-// so these must not close over module scope.
-function ebtAnchor(el) {
-  const normalize = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
-  const ownText = normalize(el.innerText || el.textContent || "");
-  let ancestor = el.parentElement;
-  for (let i = 0; i < 4 && ancestor; i++) {
-    const lines = [];
-    const walk = (node) => {
-      if (node.nodeType === 3) {
-        const t = normalize(node.textContent);
-        if (t) lines.push(t);
-      } else if (node.nodeType === 1) {
-        for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
-      }
-    };
-    walk(ancestor);
-    for (const line of lines) {
-      if (line !== ownText && line.length <= 60 && /[a-z]/.test(line) && !/^[\s$€£%0-9.,+\-()kKmM]*$/.test(line)) {
-        return line;
-      }
-    }
-    ancestor = ancestor.parentElement;
-  }
-  return null;
-}
-
+// The live anchor copies live inside the serialized injection functions below
+// (readAtFunc) and in src/content/content.js; src/lib/anchor.js is the shared
+// source and test/anchor.test.js asserts all copies stay textually identical.
+// There is intentionally no module-scope copy: injected code must not close
+// over module scope.
 function readAtFunc(selector, anchor, origin) {
   if (location.origin !== origin) return { ok: false, reason: "origin-changed" };
   if (/(?:^|\/)(?:login|sign[-_]?in|log[-_]?in|auth|oauth2?|captcha|challenge)(?:\/|$)/i.test(location.pathname) ||
@@ -685,9 +666,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
         break;
       }
-      case "ebt:add-tracker":
-        sendResponse({ ok: true, tracker: await addTracker(msg) });
-        break;
+      // No ebt:add-tracker handler: production trackers come from the training
+      // flow (ebt:picked); tests seed via the exported addTracker instead.
       case "ebt:delete-tracker": {
         await updateTrackers((trackers) => {
           const idx = trackers.findIndex((t) => t.id === msg.id);
@@ -772,9 +752,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "ebt:refresh-tracker":
         sendResponse(await refreshTracker(msg.id));
         break;
-      case "ebt:derive-pattern":
-        sendResponse(await derivePattern(msg.id, msg.trainingText));
-        break;
+      // No ebt:derive-pattern handler: derivation runs inside the training flow
+      // (ebt:picked); tests call the exported derivePattern directly.
       case "ebt:trace":
         sendResponse({ ok: true, trace: await getStore(TRACE_KEY, []) });
         break;

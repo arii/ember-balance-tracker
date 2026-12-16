@@ -163,6 +163,22 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     const tabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/billing")).id);
     const message = data => popup.evaluate(msg => chrome.runtime.sendMessage(msg), data);
     const trackers = async () => (await message({ type: "ebt:list" })).trackers;
+    // Test setup seeds trackers directly: the production ebt:add-tracker
+    // message had no shipped callers and was removed. Shape mirrors the
+    // trackers the training flow stores (origin + pathname page identity).
+    const seedTracker = (label, selector, url) => worker.evaluate(({ label, selector, url }) => {
+      const u = new URL(url);
+      const tracker = {
+        id: crypto.randomUUID(), label, selector, anchor: null, pattern: null,
+        urlPattern: u.origin,
+        pageUrl: /^https?:$/.test(u.protocol) ? u.origin + u.pathname : null,
+        createdAt: new Date().toISOString(), history: [],
+      };
+      return chrome.storage.local.get("trackers").then(({ trackers = [] }) => {
+        trackers.push(tracker);
+        return chrome.storage.local.set({ trackers }).then(() => ({ tracker }));
+      });
+    }, { label, selector, url });
     expect(await message({ type: "ebt:arm-training", tabId, label: "Fixture credits" })).toMatchObject({ ok: true });
     await provider.locator("#credits").click();
     await expect.poll(async () => (await trackers())[0]?.history[0]?.value).toBe(50);
@@ -184,13 +200,13 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     expect(Date.parse(good.ts)).toBeGreaterThan(Date.parse(trained.history[0].ts));
     expect(await openTabs()).toEqual(baselineTabs);
 
-    const denied = await message({ type: "ebt:add-tracker", label: "Not approved", selector: "#credits", url: unapproved + "/billing" });
+    const denied = await seedTracker("Not approved", "#credits", unapproved + "/billing");
     expect(await message({ type: "ebt:refresh-tracker", id: denied.tracker.id })).toMatchObject({ ok: false, reason: "permission-required" });
     expect(unauthorizedRequests).toBe(0);
     await message({ type: "ebt:delete-tracker", id: denied.tracker.id });
 
     const otherPort = "https://localhost:" + (port === 8443 ? 9443 : 8443);
-    const coveredButNotApproved = await message({ type: "ebt:add-tracker", label: "Other port", selector: "#credits", url: otherPort + "/billing" });
+    const coveredButNotApproved = await seedTracker("Other port", "#credits", otherPort + "/billing");
     expect(await message({ type: "ebt:refresh-tracker", id: coveredButNotApproved.tracker.id })).toMatchObject({ ok: false, reason: "permission-required" });
     await message({ type: "ebt:delete-tracker", id: coveredButNotApproved.tracker.id });
 
@@ -287,7 +303,7 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     const paidPage = await context.newPage();
     await paidPage.goto(origin + "/paid");
     const paidTabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.endsWith("/paid")).id);
-    const paid = await message({ type: "ebt:add-tracker", label: "Paid fallback fixture", selector: "#credits", url: paidPage.url() });
+    const paid = await seedTracker("Paid fallback fixture", "#credits", paidPage.url());
     const options = await context.newPage();
     await options.goto(new URL("/src/options/options.html", worker.url()).href);
     await expect(options.locator("#credential-note")).toHaveText("No key saved.");

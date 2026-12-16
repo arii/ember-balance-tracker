@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMockMetaServer } from "../demo/mock-meta.mjs";
-import { deriveRegexWithEmber, findBalanceWithEmber } from "../src/ember/client.js";
+import { deriveRegexWithEmber, findBalanceWithEmber, DERIVE_MAX_TOKENS } from "../src/ember/client.js";
 import { learnPattern, readWithFallback } from "../src/lib/fallback.js";
 import { summarizeTrace } from "../src/lib/trace.js";
 
@@ -70,7 +70,7 @@ test("every mock call yields complete proof-of-usage trace and cumulative budget
   const summary = summarizeTrace(trace);
   assert.deepEqual({ ...summary, costUsd: undefined }, {
     calls: 2, failedCalls: 0, pendingReservations: 0, promptTokens: 200, completionTokens: 16, totalTokens: 216,
-    costUsd: undefined, usageIncomplete: false, withinBudget: true,
+    costUsd: undefined, usageIncomplete: false,
   });
   // Unrounded authorization sum (float); exact cent figures belong to display.
   assert.ok(Math.abs(summary.costUsd - 0.000112) < 1e-12, `cost ${summary.costUsd}`);
@@ -219,8 +219,11 @@ test("reasoning-model starvation: tiny output caps yield model-none, production 
   assert.equal(starved.choices[0].message.content, "");
   assert.equal(starved.usage.completion_tokens, 32, "reasoning consumed the whole cap");
   // The production client's caps are above the starvation threshold.
+  // DERIVE_MAX_TOKENS is referenced by name (single source of truth, #81),
+  // so resolve it instead of scraping a duplicated literal.
   const clientSrc = await readFile(new URL("../src/ember/client.js", import.meta.url), "utf8");
-  const caps = [...clientSrc.matchAll(/maxTokens: (\d+)/g)].map((m) => Number(m[1]));
+  const caps = [...clientSrc.matchAll(/maxTokens: (\d+|DERIVE_MAX_TOKENS)/g)].map((m) =>
+    m[1] === "DERIVE_MAX_TOKENS" ? DERIVE_MAX_TOKENS : Number(m[1]));
   assert.ok(caps.length >= 2 && caps.every((c) => c >= 1000), `production output caps ${caps} must leave reasoning headroom`);
 });
 
