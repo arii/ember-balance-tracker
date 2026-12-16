@@ -21,12 +21,12 @@
       and you allow sending page text, the extension can ask the configured model to find the
       balance in up to 4,000 characters of visible text. Optional training sends the label and
       picked sample instead. The key is sent in the authorization header only to your saved API.
-      Browser cookies are not sent. Every call is logged with its token usage and estimated cost for
-      the hackathon proof-of-usage trace. Model, pricing and eligibility come from the
+      Browser cookies are not sent. Every call is logged with its token usage and estimated cost in
+      the usage trace below. Model, pricing and eligibility come from the
       selection below, which you attest from your provider account; the selection expires
       after 7 days and must be re-confirmed.
     </p>
-    <label><input id="enabled" type="checkbox" /> Let the model derive the extraction rule during training (one call per site)</label>
+    <label><input id="enabled" type="checkbox" /> Let the model derive the extraction rule during training (one call per training)</label>
     <label><input id="allowPageText" type="checkbox" /> Also allow last-resort reads that send the page's visible text (off: refresh/re-teach prompts instead)</label>
     <label for="model">Model id (exactly as the API expects it)</label>
     <input id="model" type="text" placeholder="example-model-1.0" />

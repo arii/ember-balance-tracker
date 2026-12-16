@@ -43,6 +43,7 @@ The extension has no compile step or runtime npm dependencies. To run the browse
 
 ```sh
 PUPPETEER_SKIP_DOWNLOAD=1 npm ci
+npm test
 npm audit --package-lock-only --audit-level=high
 npx playwright install chromium
 npm run e2e:mv3

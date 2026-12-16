@@ -1,8 +1,8 @@
 // AI fallback client. Optional fallback only.
 // The API key lives in chrome.storage.local (entered on the Options page),
 // is never bundled, and is used for opted-in training or a separately
-// consented last-resort manual read. Every call is trace-logged for the
-// hackathon's proof-of-usage requirement.
+// consented last-resort manual read. Every call is trace-logged with its
+// token usage and estimated cost.
 //
 // The model, base URL and pricing NEVER live here: they arrive per call in
 // the validated selection (src/lib/selection.js). A call without one fails

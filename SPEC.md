@@ -11,11 +11,11 @@ Principles:
 - Uses the existing browser session. No separate login, no credential handling, no
   cookie access or export.
 - A stale page or session is a visible prompt to refresh, never a silent wrong value.
-- A reading older than 5 minutes, or a failed latest check, is labelled as such beside the value. The toolbar icon shows a badge when a tab's balance is due; reads still need a click (activeTab), with no polling and no new permission.
+- A reading older than 5 minutes, or a failed latest check, is labelled as such beside the value. The toolbar icon shows a badge when a tab's balance is due; opening the popup on the tracked tab reads with a click (activeTab). Sites you grant access to are additionally refreshed by a ten-minute alarm without a click, using the optional host permission only.
 - Click-to-teach: open the page, click the extension, click the balance.
-- AI is a fallback and accelerator, not the hot path. At training time the Muse Ember
-  model can derive a deterministic extraction pattern; later reads reuse that pattern
-  for free.
+- AI is a fallback and accelerator, not the hot path. At training time the configured
+  model can derive a deterministic extraction pattern (one call per training);
+  later reads reuse that pattern for free.
 
 ## 2. User stories
 
@@ -24,7 +24,7 @@ Principles:
 2. Later I open the popup (or click Refresh) and see the current value, stored in history.
 3. If the site changed, I see "can't find it - refresh or teach again", not a wrong
    number.
-4. I can export the history as JSON.
+4. I can export the usage trace as JSON. (Tracker JSON export lives in the local web demo dashboard, not the extension.)
 5. I can see every Ember call the extension made, with tokens and estimated cost, in an
    exportable usage trace.
 
@@ -32,11 +32,13 @@ Principles:
 
 Vanilla JS MV3, zero runtime dependencies, no build step.
 
-- `manifest.json` - permissions: `activeTab`, `storage`, `scripting`, `tabs`. No host permissions at install; `optional_host_permissions` is `https://*/*`, requested per exact site only by a user click on Allow in Refresh all (Meta hosts never requested).
+- `manifest.json` - permissions: `activeTab`, `storage`, `scripting`, `tabs`, `alarms`. No host permissions at install; `optional_host_permissions` is `https://*/*`, requested per exact site only by a user click on Allow in Refresh all (Meta hosts never requested, manual reads only).
 - `src/content/content.js` - training picker (hover highlight, click capture, Esc
-  cancel), element reader, visible-text sampler. Injected per user gesture only,
-  into all frames: billing numbers often render inside iframes, and a
-  top-frame-only picker can never see clicks in there.
+  cancel), plus the in-page read helpers the background drives. The picker is
+  armed per user gesture in every reachable frame: billing numbers often render
+  inside iframes, and a top-frame-only picker can never see clicks in there.
+  Scheduled reads run without a gesture, but only on sites already granted host
+  access.
 - `src/background.js` - service worker: tracker CRUD, read orchestration, trace log. The
   training flow completes in the background so the popup can close while the user clicks
   the page.
@@ -61,8 +63,9 @@ Vanilla JS MV3, zero runtime dependencies, no build step.
 
 Read precedence: learned pattern > generic parser on the element text > optional Ember
 call on the page text > "refresh / teach again" prompt. Reads query every frame
-and merge the results (a hit in any frame wins); training arms a picker in every
-frame and the clicked frame reports back.
+and merge the results: a hit beats a miss, but conflicting hits are reported as
+ambiguous ("anchor-ambiguous") instead of picking a winner; training arms a picker
+in every frame and the clicked frame reports back.
 
 ## 4. Security and privacy
 
@@ -79,9 +82,11 @@ frame and the clicked frame reports back.
 
 - Unit tests cover parsing, selectors, pattern safety and validation, and trace math
   (`npm test`).
-- An end-to-end check in Chrome covers loading the extension, training on the demo page,
+- End-to-end checks in Chrome cover loading the extension, training on the demo page,
   selector resolution, read-back, stale-selector reporting, the popup list and storage
-  shared with the service worker (`npm run e2e`). Screenshots go to `test/artifacts/`.
+  shared with the service worker (`npm run e2e`, screenshots in `test/artifacts/`),
+  plus the MV3 refresh flow on synthetic HTTP/HTTPS fixtures (`npm run e2e:mv3`,
+  output in `test/artifacts/mv3-refresh`).
 - Not yet done: a live model API call, training on real sites and pattern derivation end
   to end. The `activeTab` script injection needs a real user gesture, so it is checked
   manually, not in CI.
