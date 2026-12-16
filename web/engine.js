@@ -7,7 +7,7 @@ import { appendReading, trackedPage } from "../src/lib/autoread.js";
 import { serializeTrackersExport } from "../src/lib/export.js";
 import { restoreTracker } from "../src/lib/restore.js";
 
-export const TRACKERS_KEY = "trackers";
+const TRACKERS_KEY = "trackers";
 
 export const FIXTURES = [
   { id: "index", label: "Acme Billing (index.html)", path: "/index.html" },
@@ -17,7 +17,7 @@ export const FIXTURES = [
 
 const CANDIDATE_RE = /^(?:[\s$€£+-]*|[+-]?(?:USD\s+|R\$\s*))\d[\d.,]*\s*[a-z%]{0,12}(\s+[a-z]{1,12})?$/i;
 
-export function normalizedBalanceUnit(unit) {
+function normalizedBalanceUnit(unit) {
   return unit?.toLowerCase().replace(/^(credit|point|token|hr|hour|minute)s$/, "$1") || null;
 }
 
@@ -38,7 +38,7 @@ function resolvePageUrl(urlOrPath, fallbackOrigin) {
   }
 }
 
-export function normalizeSeedTrackers(seedList, origin) {
+function normalizeSeedTrackers(seedList, origin) {
   return (Array.isArray(seedList) ? seedList : []).map((t) => ({
     ...t,
     urlPattern: resolveOrigin(t.urlPattern || t.pageUrl || "/", origin),

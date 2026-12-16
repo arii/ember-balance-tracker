@@ -51,7 +51,6 @@ export async function mountDashboard({
   const iframe = $("#fixture-frame");
 
   let lastDeletedTracker = null;
-  let lastExportJson = null;
   let activeTeachSession = 0;
 
   function setStatus(msg, isError = false) {
@@ -148,7 +147,6 @@ export async function mountDashboard({
 
   async function handleExport() {
     const json = await store.exportJson();
-    lastExportJson = json;
     if (exportPreview) exportPreview.textContent = json;
     if (exportPanel) {
       exportPanel.hidden = false;
@@ -319,13 +317,9 @@ export async function mountDashboard({
   await render();
 
   return {
-    store,
-    render,
-    loadFixture,
     startTeach,
     readNow: handleReadNow,
     exportJson: handleExport,
-    getLastExportJson: () => lastExportJson,
   };
 }
 
@@ -339,6 +333,6 @@ if (typeof document !== "undefined" && document.getElementById("tracker-list")) 
     } catch {
       seedTrackers = [];
     }
-    window.__ebtDashboard = await mountDashboard({ seedTrackers });
+    await mountDashboard({ seedTrackers });
   })();
 }
