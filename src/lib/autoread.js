@@ -38,9 +38,9 @@ export function localOnlySettings(settings) {
 }
 
 // A tab's tracked balances are "due" when they have never been read, the last read
-// failed, or the last good reading is older than this. Used only to label the
-// toolbar icon: the extension cannot read a page without a click (activeTab), and
-// no polling or host permission is added.
+// failed, or the last good reading is older than this. The badge only labels the
+// toolbar icon: popup-open reads still need a click (activeTab), while the
+// ten-minute alarm refreshes sites already granted host access.
 export const DUE_AFTER_MS = 5 * 60_000;
 
 export function dueForTab(trackers, tabUrl, now = Date.now()) {

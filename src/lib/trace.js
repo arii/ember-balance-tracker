@@ -1,5 +1,5 @@
-// Proof-of-usage trace: records every AI API call so the hackathon
-// submission can show prompt/token usage and spend. Pure logic + injected store.
+// Usage and cost trace: records every AI API call with prompt/token usage
+// and spend. Pure logic + injected store.
 // Honesty rules: the traced model must be the model actually requested; failed
 // calls are traced too; unknown usage is null, never a fabricated zero.
 // Prices never live here: every function takes them from the validated
