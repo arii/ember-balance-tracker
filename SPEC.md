@@ -32,7 +32,7 @@ Principles:
 
 Vanilla JS MV3, zero runtime dependencies, no build step.
 
-- `manifest.json` - permissions: `activeTab`, `storage`, `scripting`, `tabs`, `alarms`. No host permissions at install; `optional_host_permissions` is `https://*/*`, requested per exact site only by a user click on Allow in Refresh all (Meta hosts never requested, manual reads only).
+- `manifest.json` - permissions: `activeTab`, `storage`, `scripting`, `tabs`, `alarms`. No host permissions at install; `optional_host_permissions` covers HTTPS sites and HTTP loopback. Site access is requested per exact site by a user click on Allow in Refresh all (Meta hosts never requested, manual reads only). Loopback access is requested only when TwT credits are enabled in Options.
 - `src/content/content.js` - training picker (hover highlight, click capture, Esc
   cancel), plus the in-page read helpers the background drives. The picker is
   armed per user gesture in every reachable frame: billing numbers often render
@@ -41,10 +41,15 @@ Vanilla JS MV3, zero runtime dependencies, no build step.
   access.
 - `src/background.js` - service worker: tracker CRUD, read orchestration, trace log. The
   training flow completes in the background so the popup can close while the user clicks
-  the page.
-- `src/popup/` - label input, tracker list, read and delete actions.
-- `src/options/` - Ember fallback toggle, API base URL and key (stored locally), trace
-  viewer and export.
+  the page. Opt-in TwT credit syncs read the loopback endpoint without credentials and
+  retain the last successful snapshot with visible failure and staleness states.
+- `src/popup/` - label input, tracker list, read and delete actions, plus separate manual
+  and live credit-grant lists.
+- `src/options/` - Ember fallback toggle, API base URL and key (stored locally), manual
+  grants, opt-in loopback TwT credits, trace viewer and export.
+- `src/lib/credits.js` - loopback URL validation and the allowlisted `GET /v1/credits`
+  data-source boundary. Native amounts and nullable expiry are preserved; live snapshots
+  are not exported or consumed by the fixture dashboard.
 - `src/ember/client.js` - model API client: `deriveRegexWithEmber` (training) and
   `findBalanceWithEmber` (last-resort read). No key is bundled.
 - `src/lib/parse.js` - balance text parsing ($, credits/points/CR, "x of y used", bare
@@ -85,8 +90,8 @@ in every frame and the clicked frame reports back.
 - End-to-end checks in Chrome cover loading the extension, training on the demo page,
   selector resolution, read-back, stale-selector reporting, the popup list and storage
   shared with the service worker (`npm run e2e`, screenshots in `test/artifacts/`),
-  plus the MV3 refresh flow on synthetic HTTP/HTTPS fixtures (`npm run e2e:mv3`,
-  output in `test/artifacts/mv3-refresh`).
+  plus the MV3 refresh and opt-in TwT credit flows on synthetic HTTP/HTTPS fixtures
+  (`npm run e2e:mv3`, output in `test/artifacts/mv3-refresh`).
 - Not yet done: a live model API call, training on real sites and pattern derivation end
   to end. The `activeTab` script injection needs a real user gesture, so it is checked
   manually, not in CI.

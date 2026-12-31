@@ -9,6 +9,7 @@ import { boundApiBase } from "../lib/api-destination.js";
 import { trustedLocalStorage } from "../lib/storage-access.js";
 import { trackersForTab, matchesTab, readButtonLabel, autoReadSummary, planRefreshAll, refreshOutcomes, formatRefreshOutcome, trackedPage, refreshPage } from "../lib/autoread.js";
 import { validateGrants, grantStatus } from "../lib/selection.js";
+import { CREDITS_CACHE_KEY, LIVE_CREDIT_MAX_AGE_MS, normalizeCreditsEndpoint } from "../lib/credits.js";
 
 const $ = (sel) => document.querySelector(sel);
 const status = (msg, isError = false) => {
@@ -378,41 +379,110 @@ $("#fit-btn").addEventListener("click", async () => {
   note.hidden = !r.items.length;
 });
 
-render();
-renderEmberLine();
-renderGrants();
-
 const GRANT_STATE_LABEL = {
   active: "",
   "expiring-soon": " · expiring soon",
-  expired: " · EXPIRED",
+  expired: " · expired",
   "expiry-unknown": " · expiry unknown",
-  stale: " · sync stale, re-confirm",
+  stale: " · stale",
 };
 
 async function renderGrants() {
+  const stored = await chrome.storage.local.get(["settings", CREDITS_CACHE_KEY]);
+  const settings = stored.settings;
   const list = $("#grant-list");
-  const { settings } = await chrome.storage.local.get("settings");
   const v = validateGrants(settings?.grants);
   list.textContent = "";
   if (!v.ok || v.grants.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "No credit grants recorded. Add them in Settings to watch expiry here.";
+    li.textContent = "No manual credit grants recorded. Add them in Settings to watch expiry here.";
     list.appendChild(li);
-    return;
+  } else {
+    for (const g of v.grants) {
+      const li = document.createElement("li");
+      const state = grantStatus(g);
+      const synced = new Date(g.retrievedAt).toISOString().slice(0, 10);
+      const exp = typeof g.expiresAt === "number" ? `expires ${new Date(g.expiresAt).toISOString().slice(0, 10)}` : "no expiry stated";
+      li.className = state;
+      li.textContent = `${g.label}: ${g.amount} ${g.unit} (${exp}; synced ${synced}, manual)${GRANT_STATE_LABEL[state] ?? ""}`;
+      list.appendChild(li);
+    }
   }
-  for (const g of v.grants) {
+
+  const enabled = settings?.twtCredits?.enabled === true;
+  $("#live-credits").hidden = !enabled;
+  if (!enabled) return false;
+  const endpoint = normalizeCreditsEndpoint(settings.twtCredits?.endpoint);
+  const cache = stored[CREDITS_CACHE_KEY];
+  const current = endpoint && cache?.endpoint === endpoint ? cache : null;
+  const statusEl = $("#credits-status");
+  const liveList = $("#live-credit-list");
+  liveList.textContent = "";
+  statusEl.classList.remove("error");
+  if (!endpoint) {
+    statusEl.textContent = "TwT credit data unknown.";
+    statusEl.classList.add("error");
+    return true;
+  }
+  if (!current) {
+    statusEl.textContent = "Not synced yet.";
+    return true;
+  }
+  const credits = Array.isArray(current.credits) ? current.credits : [];
+  const failed = !["ok", "empty"].includes(current.state);
+  const stateText = {
+    ok: `Last sync ${current.syncedAt}.`,
+    empty: `Empty. Last sync ${current.syncedAt}.`,
+    unauthorized: "TwT credits unauthorized.",
+    unreachable: "TwT gateway unreachable.",
+    unknown: "TwT credit data unknown.",
+  }[current.state] || "TwT credit data unknown.";
+  statusEl.textContent = stateText;
+  statusEl.classList.toggle("error", failed);
+  if (failed && current.retained && current.syncedAt) {
+    statusEl.textContent += ` Last successful sync ${current.syncedAt}.`;
+    if (credits.length) statusEl.textContent += " Values are stale.";
+  }
+  if (!credits.length && current.state === "empty") {
     const li = document.createElement("li");
-    const synced = new Date(g.retrievedAt).toISOString().slice(0, 10);
-    const exp = typeof g.expiresAt === "number" ? `expires ${new Date(g.expiresAt).toISOString().slice(0, 10)}` : "no expiry stated";
-    li.textContent = `${g.label}: ${g.amount} ${g.unit} (${exp}; synced ${synced}, manual)${GRANT_STATE_LABEL[grantStatus(g)] ?? ""}`;
-    list.appendChild(li);
+    li.textContent = "No live credit grants.";
+    liveList.appendChild(li);
+  }
+  for (const g of credits) {
+    const li = document.createElement("li");
+    const states = new Set([grantStatus(g, Date.now(), LIVE_CREDIT_MAX_AGE_MS)]);
+    if (failed && current.retained) states.add("stale");
+    const verified = new Date(g.retrievedAt).toISOString();
+    const exp = typeof g.expiresAt === "number" ? `expires ${new Date(g.expiresAt).toISOString()}` : "no expiry stated";
+    li.className = [...states].join(" ");
+    li.textContent = `${g.label}: ${g.amount} ${g.unit} (source ${g.source || "unknown"}; ${exp}; verified ${verified})${[...states].map((state) => GRANT_STATE_LABEL[state] ?? "").join("")}`;
+    liveList.appendChild(li);
+  }
+  return true;
+}
+
+async function syncCredits() {
+  const button = $("#credits-sync");
+  button.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: "ebt:sync-credits" });
+  } catch {
+    status("Could not sync TwT credits.", true);
+  } finally {
+    await renderGrants();
+    button.disabled = false;
   }
 }
+
+$("#credits-sync").addEventListener("click", syncCredits);
+render();
+renderEmberLine();
+void renderGrants().then((enabled) => { if (enabled) return syncCredits(); });
 showFrameNote();
 showNotice().then(autoRead);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.trackers) void render();
+  if (area === "local" && (changes.settings || changes[CREDITS_CACHE_KEY])) void renderGrants();
 });
 
 async function refreshAll() {

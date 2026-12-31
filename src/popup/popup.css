@@ -81,3 +81,14 @@ footer { padding: 8px 14px 12px; }
 #refresh-report .error { color: #b91c1c; }
 @media (prefers-color-scheme: dark) { #refresh-report .error { color: #f87171; } }
 button:focus-visible, summary:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+#credits-sync { margin: 4px 0 6px; }
+#credits-status { margin: 6px 0; }
+#credits-status.error, #live-credit-list .expired, #grant-list .expired { color: #b91c1c; }
+#live-credit-list, #grant-list { list-style: none; padding: 0; }
+#live-credit-list li, #grant-list li { padding: 4px 0; border-top: 1px solid #e5e7eb; }
+#live-credit-list .stale, #live-credit-list .expiring-soon, #grant-list .stale, #grant-list .expiring-soon { color: #b45309; font-weight: 600; }
+@media (prefers-color-scheme: dark) {
+  #credits-status.error, #live-credit-list .expired, #grant-list .expired { color: #f87171; }
+  #live-credit-list li, #grant-list li { border-top-color: #374151; }
+  #live-credit-list .stale, #live-credit-list .expiring-soon, #grant-list .stale, #grant-list .expiring-soon { color: #fbbf24; }
+}

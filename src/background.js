@@ -11,6 +11,7 @@ import { validatePattern } from "./lib/regexcheck.js";
 import { budgetAllows, worstCaseCost, MAX_BODY_BYTES } from "./lib/trace.js";
 import { validateSelection } from "./lib/selection.js";
 import { trustedLocalStorage } from "./lib/storage-access.js";
+import { CREDITS_CACHE_KEY, normalizeCreditsEndpoint, creditsOriginPattern, fetchCredits } from "./lib/credits.js";
 
 let storeUpdateQueue = Promise.resolve();
 function enqueueStoreUpdate(fn) {
@@ -559,6 +560,38 @@ chrome.alarms?.onAlarm?.addListener((a) => {
   if (a.name === REFRESH_ALARM) backgroundRefresh().catch(() => console.error("Ember background refresh failed."));
 });
 
+async function syncCredits() {
+  const settings = await getStore(SETTINGS_KEY, {});
+  const enabled = settings.twtCredits?.enabled === true;
+  const endpoint = normalizeCreditsEndpoint(settings.twtCredits?.endpoint);
+  if (!enabled) return { ok: false, reason: "disabled" };
+  if (!endpoint) return { ok: false, reason: "unknown" };
+  const stored = await getStore(CREDITS_CACHE_KEY, null);
+  const previous = stored?.endpoint === endpoint ? stored : null;
+  const attemptedAt = new Date().toISOString();
+  const allowed = await chrome.permissions.contains({
+    origins: [creditsOriginPattern(endpoint)],
+  }).catch(() => false);
+  const result = allowed ? await fetchCredits(endpoint) : { ok: false, reason: "unauthorized" };
+  const cache = result.ok ? {
+    endpoint,
+    state: result.grants.length ? "ok" : "empty",
+    credits: result.grants,
+    syncedAt: attemptedAt,
+    attemptedAt,
+    retained: false,
+  } : {
+    endpoint,
+    state: result.reason,
+    credits: Array.isArray(previous?.credits) ? previous.credits : [],
+    syncedAt: previous?.syncedAt || null,
+    attemptedAt,
+    retained: Boolean(previous?.syncedAt),
+  };
+  await setStore(CREDITS_CACHE_KEY, cache);
+  return { ok: result.ok, ...(!result.ok ? { reason: result.reason } : {}) };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
@@ -573,6 +606,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       case "ebt:version":
         sendResponse({ ok: true, build: BUILD_ID });
+        break;
+      case "ebt:sync-credits":
+        sendResponse(await syncCredits());
         break;
       case "ebt:arm-training": {
         // Await arming before acknowledging success. The popup stays open on

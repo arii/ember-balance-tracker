@@ -82,9 +82,9 @@ test("Meta pages and non-https pages are never offered a permission", () => {
   assert.equal(isMetaHost("meta.ai.evil.test"), false);
 });
 
-test("the manifest declares optional https access only and no default host access", async () => {
+test("the manifest declares optional site and loopback access with no default host access", async () => {
   const { readFileSync } = await import("node:fs");
   const m = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   assert.deepEqual(m.host_permissions, []);
-  assert.deepEqual(m.optional_host_permissions, ["https://*/*"]);
+  assert.deepEqual(m.optional_host_permissions, ["https://*/*", "http://127.0.0.1/*", "http://localhost/*"]);
 });

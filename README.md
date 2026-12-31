@@ -10,6 +10,7 @@ Built for the [Muse Ember Hackathon](https://cerebralvalley.ai/e/muse-ember-hack
 2. Open a page showing your balance. Sign in on the site itself if needed. From Chrome's Extensions menu, open **Ember Balance Tracker**. Leave **Ember AI** off; no key is needed.
 3. Enter a tracker name, click **Start training**, then click the visible balance on the page. Open the popup again to see the recorded value.
 4. Opening the popup on the tracked tab reads it locally. Use the row's **Refresh** button to read it again. For eligible HTTPS trackers, **Refresh all** can offer **Allow <site>**; Chrome asks you to grant access. With approval, explicit refreshes and the ten-minute alarm can read the open tab or briefly open the tracked page in an inactive tab. Background reads never call the optional AI. Meta pages stay manual. Older trackers may need **Re-track** once before closed-tab refresh can work.
+5. To show live TwT credit offers, run the gateway on loopback, then open **Settings → TwT credits**. Enable **Show live TwT credits in the popup**, verify the loopback credits URL, save, and allow the requested loopback access. The popup syncs when opened; **Sync TwT credits** retries manually. It shows each provider/source, native remaining amount, known expiry, verification time, and last sync. Empty, stale, unauthorized, unreachable, expired, and unknown data stay distinct. A failed refresh retains the last successful snapshot only with a stale label. Manual grants and trackers continue to work offline.
 
 ### If a balance is missing or out of date
 
@@ -21,7 +22,7 @@ Built for the [Muse Ember Hackathon](https://cerebralvalley.ai/e/muse-ember-hack
 
 ### Permissions and privacy
 
-Chrome permissions: `activeTab` grants temporary access when you click the toolbar action; `scripting` runs the picker and reader; `tabs` finds tracked pages and manages refresh tabs; `storage` saves tracker state locally; `alarms` schedules refresh. There are no host grants at install and no `cookies` permission. The manifest permits optional HTTPS access; the extension asks for an individual site when you choose **Allow <site>**. The browser uses its normal session on the site; Ember does not read its cookies. Trackers save the page origin and path, not query strings or fragments.
+Chrome permissions: `activeTab` grants temporary access when you click the toolbar action; `scripting` runs the picker and reader; `tabs` finds tracked pages and manages refresh tabs; `storage` saves tracker state locally; `alarms` schedules refresh. There are no host grants at install and no `cookies` permission. The manifest permits optional HTTPS access and optional HTTP access to `127.0.0.1` and `localhost`; the extension asks for an individual site when you choose **Allow <site>**, or for loopback access when you enable TwT credits. The browser uses its normal session on tracked sites; Ember does not read its cookies. TwT credit syncs omit credentials and cookies. Trackers save the page origin and path, not query strings or fragments.
 
 Trackers, history, settings, and usage traces stay in local storage restricted to trusted extension contexts. Web pages and content scripts cannot read the stored API key. No key is bundled or synced.
 
@@ -35,7 +36,7 @@ For support, [open a GitHub issue](https://github.com/arii/ember-balance-tracker
 
 With Node.js 24, run `npm run demo` from the checkout. Open [the mock billing page](http://127.0.0.1:8797/) if you want to try the extension's quick start without an account. Open [the web dashboard](http://127.0.0.1:8797/web/) to try **Teach from page**, click a balance in the embedded fixture, and read it again without installing the extension. Use only the bundled sample pages.
 
-The dashboard runs against same-origin fixtures and uses browser-local demo storage, separate from the extension. It does not read signed-in tabs, test Chrome permissions or background refresh, or call a live provider. The fixture server is for local use, not public deployment.
+The dashboard runs against same-origin fixtures and uses browser-local demo storage, separate from the extension. It does not read signed-in tabs, test Chrome permissions or background refresh, or call a live provider. Live TwT credit snapshots are popup-only: they are not added to exports or consumed by this dashboard, so demo fixtures are never presented as live data. The fixture server is for local use, not public deployment.
 
 ## Developer checks
 

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
+import { createServer as createHttpServer } from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, expect, test } from "@playwright/test";
@@ -409,6 +410,231 @@ test("real MV3 refresh uses the browser session, reports failures, and closes it
     await context?.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("real MV3 TwT credits stay opt-in, read-only and honest across refresh states", async () => {
+  test.setTimeout(60_000);
+  const artifacts = join(root, "test", "artifacts");
+  await mkdir(artifacts, { recursive: true });
+  const dir = await mkdtemp(join(artifacts, "credits-"));
+  const requests = [];
+  let mode = "success";
+  let payload = { credits: [] };
+  const server = createHttpServer((req, res) => {
+    if (req.url === "/v1/credits" && req.method === "GET") {
+      requests.push({
+        method: req.method,
+        authorization: req.headers.authorization || null,
+        cookie: req.headers.cookie || null,
+        origin: req.headers.origin || null,
+      });
+      if (req.headers.origin) {
+        res.writeHead(403).end();
+        return;
+      }
+      if (mode === "unauthorized") {
+        res.writeHead(401).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  let context;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const endpoint = `${origin}/v1/credits`;
+    const now = Date.now();
+    const fresh = new Date(now - 1000).toISOString();
+    const livePayload = {
+      credits: [
+        {
+          provider: "fixture-a",
+          source: "source-a",
+          remaining: 5,
+          unit: "credits",
+          expires_at: new Date(now + 2 * 86400000).toISOString(),
+          verified_at: fresh,
+        },
+        {
+          provider: "fixture-b",
+          source: "source-b",
+          remaining: 100,
+          unit: "USD",
+          expires_at: null,
+          verified_at: fresh,
+        },
+        {
+          provider: "fixture-c",
+          source: "source-c",
+          remaining: 2,
+          unit: "points",
+          expires_at: new Date(now - 1000).toISOString(),
+          verified_at: fresh,
+        },
+        {
+          provider: "fixture-d",
+          source: "source-d",
+          remaining: 50,
+          unit: "tokens",
+          expires_at: new Date(now + 30 * 86400000).toISOString(),
+          verified_at: new Date(now - 25 * 3600000).toISOString(),
+        },
+      ],
+    };
+    payload = livePayload;
+    const unpacked = join(dir, "extension");
+    const manifest = JSON.parse(await readFile(join(extensionDir, "manifest.json"), "utf8"));
+    expect(manifest.host_permissions).toEqual([]);
+    expect(manifest.optional_host_permissions).toEqual(expect.arrayContaining([
+      "https://*/*",
+      "http://127.0.0.1/*",
+      "http://localhost/*",
+    ]));
+    manifest.host_permissions = [`${origin}/*`];
+    await cp(join(extensionDir, "src"), join(unpacked, "src"), { recursive: true });
+    await writeFile(join(unpacked, "manifest.json"), JSON.stringify(manifest));
+    context = await chromium.launchPersistentContext("", {
+      channel: "chromium",
+      args: ["--load-extension=" + unpacked, "--disable-extensions-except=" + unpacked],
+    });
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    await worker.evaluate(async ({ retrievedAt, ts }) => {
+      await chrome.storage.local.set({
+        settings: {
+          maxSpendUsd: 2,
+          grants: [{
+            id: "manual-grant",
+            label: "Manual grant",
+            amount: 999,
+            unit: "manual-points",
+            expiresAt: null,
+            retrievedAt,
+          }],
+        },
+        trackers: [{
+          id: "manual-tracker",
+          label: "Offline manual tracker",
+          selector: "#balance",
+          anchor: null,
+          urlPattern: "https://example.test",
+          pageUrl: "https://example.test/",
+          createdAt: ts,
+          history: [{ value: 12, unit: "credits", ts, source: "manual" }],
+        }],
+      });
+    }, { retrievedAt: now, ts: new Date(now).toISOString() });
+    const popup = await context.newPage();
+    await popup.goto(new URL("/src/popup/popup.html", worker.url()).href);
+    await expect(popup.locator("#live-credits")).toBeHidden();
+    await expect(popup.locator("#grant-list")).toContainText("Manual grant: 999 manual-points");
+    await expect(popup.locator("#tracker-list")).toContainText("Offline manual tracker");
+    await popup.waitForTimeout(100);
+    expect(requests).toHaveLength(0);
+
+    const options = await context.newPage();
+    await options.goto(new URL("/src/options/options.html", worker.url()).href);
+    await options.locator("#credits-enabled").check();
+    await options.locator("#credits-endpoint").fill("https://example.com/v1/credits");
+    await options.locator("#save").click();
+    await expect(options.locator("#saved")).toContainText("Enter a loopback TwT credits URL");
+    expect(await worker.evaluate(async () => (await chrome.storage.local.get("settings")).settings.twtCredits)).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    await options.locator("#credits-endpoint").fill(endpoint);
+    await options.locator("#save").click();
+    await expect(options.locator("#saved")).toHaveText("Saved.");
+    expect(await worker.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get("settings");
+      return { enabled: settings.twtCredits.enabled, endpoint: settings.twtCredits.endpoint, manual: settings.grants.length };
+    })).toEqual({ enabled: true, endpoint, manual: 1 });
+
+    await popup.reload();
+    const rows = popup.locator("#live-credit-list > li");
+    await expect(popup.locator("#live-credits")).toBeVisible();
+    await expect(rows).toHaveCount(4);
+    await expect(popup.locator("#credits-status")).toContainText("Last sync");
+    await expect(rows).toHaveText([/fixture-a/, /fixture-b/, /fixture-c/, /fixture-d/]);
+    await expect(rows.nth(0)).toContainText("fixture-a: 5 credits");
+    await expect(rows.nth(0)).toContainText("source source-a");
+    await expect(rows.nth(0)).toContainText("verified");
+    await expect(rows.nth(0)).toContainText("expiring soon");
+    await expect(rows.nth(1)).toContainText("fixture-b: 100 USD");
+    await expect(rows.nth(1)).toContainText("expiry unknown");
+    await expect(rows.nth(2)).toContainText("fixture-c: 2 points");
+    await expect(rows.nth(2)).toContainText("expired");
+    await expect(rows.nth(3)).toContainText("fixture-d: 50 tokens");
+    await expect(rows.nth(3)).toContainText("stale");
+    await expect(popup.locator("#grant-list")).toContainText("Manual grant: 999 manual-points");
+    await expect(popup.locator("#tracker-list")).toContainText("Offline manual tracker");
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) {
+      expect(request).toEqual({ method: "GET", authorization: null, cookie: null, origin: null });
+    }
+    const cache = await worker.evaluate(async () => (await chrome.storage.local.get("twtCredits")).twtCredits);
+    expect(Object.keys(cache.credits[0]).sort()).toEqual(["amount", "expiresAt", "id", "label", "retrievedAt", "source", "unit"]);
+    expect(cache.credits[1].expiresAt).toBeNull();
+    await popup.screenshot({ path: join(artifacts, "mv3-live-credits.png") });
+
+    payload = { credits: [] };
+    await popup.locator("#credits-sync").click();
+    await expect(popup.locator("#credits-status")).toContainText("Empty.");
+    await expect(popup.locator("#live-credit-list")).toContainText("No live credit grants.");
+
+    payload = livePayload;
+    await popup.locator("#credits-sync").click();
+    await expect(rows).toHaveCount(4);
+    payload = { credits: [livePayload.credits[0], { provider: "incomplete" }] };
+    await popup.locator("#credits-sync").click();
+    await expect(popup.locator("#credits-status")).toContainText("TwT credit data unknown.");
+    await expect(popup.locator("#credits-status")).toContainText("Last successful sync");
+    await expect(popup.locator("#credits-status")).toContainText("Values are stale.");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0)).toContainText("expiring soon");
+    await expect(rows.nth(0)).toContainText("stale");
+    await expect(rows.nth(2)).toContainText("expired");
+    await expect(rows.nth(2)).toContainText("stale");
+
+    mode = "unauthorized";
+    await popup.locator("#credits-sync").click();
+    await expect(popup.locator("#credits-status")).toContainText("TwT credits unauthorized.");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(3)).toContainText("stale");
+
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    const requestCount = requests.length;
+    await popup.locator("#credits-sync").click();
+    await expect(popup.locator("#credits-status")).toContainText("TwT gateway unreachable.");
+    await expect(popup.locator("#credits-status")).toContainText("Last successful sync");
+    await expect(rows).toHaveCount(4);
+    await expect(popup.locator("#grant-list")).toContainText("Manual grant: 999 manual-points");
+    await expect(popup.locator("#tracker-list")).toContainText("Offline manual tracker");
+    expect(requests).toHaveLength(requestCount);
+
+    await options.locator("#credits-enabled").uncheck();
+    await options.locator("#credits-endpoint").fill("");
+    await options.locator("#save").click();
+    await expect(options.locator("#saved")).toHaveText("Saved.");
+    expect(await worker.evaluate(async () => (await chrome.storage.local.get("twtCredits")).twtCredits)).toBeUndefined();
+    await popup.reload();
+    await expect(popup.locator("#live-credits")).toBeHidden();
+    await expect(popup.locator("#grant-list")).toContainText("Manual grant: 999 manual-points");
+    await expect(popup.locator("#tracker-list")).toContainText("Offline manual tracker");
+    expect(requests).toHaveLength(requestCount);
+  } finally {
+    await context?.close();
+    if (server.listening) {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
     await rm(dir, { recursive: true, force: true });
   }
 });
