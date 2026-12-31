@@ -1,6 +1,7 @@
 import { summarizeTrace } from "../lib/trace.js";
 import { normalizeApiBase } from "../lib/api-destination.js";
 import { trustedLocalStorage } from "../lib/storage-access.js";
+import { DEFAULT_CREDITS_ENDPOINT, CREDITS_CACHE_KEY, normalizeCreditsEndpoint, creditsOriginPattern } from "../lib/credits.js";
 
 const SETTINGS_KEY = "settings";
 // Display-only default, matching background.js DEFAULT_MAX_SPEND_USD.
@@ -80,6 +81,10 @@ async function load() {
   document.querySelector("#trace-summary").textContent = settled + pending;
   draftGrants = Array.isArray(settings?.grants) ? settings.grants.map((g) => ({ ...g })) : [];
   renderGrants();
+  document.querySelector("#credits-enabled").checked = settings?.twtCredits?.enabled === true;
+  document.querySelector("#credits-endpoint").value = typeof settings?.twtCredits?.endpoint === "string"
+    ? settings.twtCredits.endpoint
+    : DEFAULT_CREDITS_ENDPOINT;
 }
 
 document.querySelector("#grant-add").addEventListener("click", () => {
@@ -106,9 +111,26 @@ document.querySelector("#grant-add").addEventListener("click", () => {
 });
 
 document.querySelector("#save").addEventListener("click", async () => {
+  const status = document.querySelector("#saved");
+  const creditsEnabled = document.querySelector("#credits-enabled").checked;
+  const creditsEndpoint = normalizeCreditsEndpoint(document.querySelector("#credits-endpoint").value);
+  if (creditsEnabled && !creditsEndpoint) {
+    status.textContent = "Enter a loopback TwT credits URL without credentials, query or fragment. Nothing was saved.";
+    return;
+  }
+  const savedCreditsEndpoint = creditsEndpoint || DEFAULT_CREDITS_ENDPOINT;
+  if (creditsEnabled) {
+    let granted = false;
+    try {
+      granted = await chrome.permissions.request({ origins: [creditsOriginPattern(creditsEndpoint)] });
+    } catch {}
+    if (!granted) {
+      status.textContent = "Loopback access was not allowed. Nothing was saved.";
+      return;
+    }
+  }
   if (!await trustedLocalStorage) return;
   const { settings: prior = {} } = await chrome.storage.local.get(SETTINGS_KEY);
-  const status = document.querySelector("#saved");
   const baseInput = document.querySelector("#apiBase").value.trim();
   const apiBase = normalizeApiBase(baseInput);
   const newKey = document.querySelector("#apiKey").value.trim();
@@ -139,6 +161,7 @@ document.querySelector("#save").addEventListener("click", async () => {
     apiKey: newKey || prior.apiKey || "",
     credentialBase: newKey ? apiBase : prior.credentialBase || null,
     grants: draftGrants.map((g) => ({ ...g })),
+    twtCredits: { enabled: creditsEnabled, endpoint: savedCreditsEndpoint },
     selection: {
       model: document.querySelector("#model").value.trim(),
       apiBase: apiBase || "",
@@ -166,6 +189,9 @@ document.querySelector("#save").addEventListener("click", async () => {
     status.textContent = "Saved other settings; spend cap unchanged (enter a positive number to change it).";
   }
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+  if (!creditsEnabled || prior.twtCredits?.endpoint !== savedCreditsEndpoint) {
+    await chrome.storage.local.remove(CREDITS_CACHE_KEY);
+  }
   await load();
   setTimeout(() => (status.textContent = ""), 4000);
 });

@@ -69,6 +69,15 @@
       <button id="grant-add" type="button" class="secondary">Add grant</button>
     </div>
 
+    <h2>TwT credits</h2>
+    <p class="note">
+      Off by default. Read credit offers from the local TwT gateway without credentials.
+      Balances are shown read-only and never used to authorize spend.
+    </p>
+    <label><input id="credits-enabled" type="checkbox" /> Show live TwT credits in the popup</label>
+    <label for="credits-endpoint">TwT credits URL (loopback only)</label>
+    <input id="credits-endpoint" type="text" />
+
     <h2>Usage trace</h2>
     <p class="note" id="trace-summary">No AI calls yet.</p>
     <button id="export" type="button" class="secondary">Export trace JSON</button>

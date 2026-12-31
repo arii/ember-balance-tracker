@@ -46,6 +46,7 @@ async function importOptions(store = {}) {
       local: {
         async get(key) { return { [key]: store[key] }; },
         async set(obj) { Object.assign(store, obj); },
+        async remove(key) { delete store[key]; },
       },
     },
   };

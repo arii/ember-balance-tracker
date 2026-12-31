@@ -57,10 +57,8 @@ export function validateSelection(raw, now = Date.now()) {
 
 // Read-only credit grants attested by the user (options page). A grant is a
 // manual record of usable credit: label, remaining amount in its NATIVE unit,
-// optional expiry, and when it was attested. Missing from the TwT side there
-// is no live balance endpoint the extension can reach, so grants are explicit
-// user attestations, never inferred: unknown expiry stays unknown, and stale
-// grants are shown as stale rather than silently dropped or assumed live.
+// optional expiry, and when it was attested. Unknown expiry stays unknown, and
+// stale grants are shown as stale rather than silently dropped or assumed live.
 export function validateGrants(raw, now = Date.now()) {
   if (raw == null) return { ok: true, grants: [] };
   if (!Array.isArray(raw)) return { ok: false, reason: "grants-invalid" };
